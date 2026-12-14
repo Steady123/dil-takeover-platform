@@ -1,0 +1,79 @@
+/* Centre driving-scene panel: header with turn indicators, temperature,
+   clock and automation status above the scene canvas. */
+
+.scene-panel {
+  align-self: center;
+  width: 100%;
+  height: auto;
+  /* Aspect ratio matches the centre/side column fr-ratio (1.08 / 0.92) so the
+     scene-panel height equals the side-column width, i.e. the dial diameter.
+     With both panels align-self: center this keeps their top edges aligned. */
+  aspect-ratio: 108 / 92;
+  max-height: 100%;
+  border: 0;
+  border-radius: 0;
+  overflow: hidden;
+  background: transparent;
+  box-shadow: none;
+}
+
+.scene-header {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  color: #9da2a6;
+  font-size: clamp(13px, 1.05vw, 17px);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+
+.scene-header__row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(36px, 5vw, 78px);
+}
+
+.auto-status {
+  color: #6f757a;
+  font-size: clamp(11px, 0.9vw, 15px);
+  transition: color 160ms ease, text-shadow 160ms ease;
+}
+
+.auto-status.active {
+  color: #73d7e8;
+  text-shadow: 0 0 12px rgba(115, 215, 232, 0.25);
+}
+
+.scene-panel canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  transition: opacity 160ms ease;
+}
+
+.scene-indicator {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: clamp(28px, 2.4vw, 38px);
+  height: clamp(28px, 2.4vw, 38px);
+  font-size: clamp(24px, 1.9vw, 32px);
+  line-height: 1;
+  color: rgba(157, 162, 166, 0.18);
+  transition: color 80ms ease, text-shadow 80ms ease;
+  user-select: none;
+  pointer-events: none;
+}
+
+.scene-indicator.on {
+  color: #e1a51f;
+  text-shadow: 0 0 14px rgba(225, 165, 31, 0.55);
+}

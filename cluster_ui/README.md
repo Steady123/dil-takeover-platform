@@ -1,6 +1,8 @@
 # Cluster UI Usage
 
-This folder contains the browser-based instrument cluster (`index.html`) and PNG assets.
+This folder contains the browser-based instrument cluster (entry points
+`index.html` and `index_mirrored.html`, shared styles in `css/`, shared
+scripts in `js/`) and PNG assets.
 The current layout is a classic automatic/EV-style cluster with a left
 analog speedometer, a small centre driving scene, and a right signed pedal
 meter for acceleration versus braking.
@@ -44,6 +46,58 @@ To use the mirrored layout with `setup_pi.py`:
 ```bash
 python3 cluster_ui/setup_pi.py --win-ip 192.168.1.10 --layout mirrored
 ```
+
+Both files are thin entry points with the same markup. They load the same
+stylesheets and scripts and differ only by the `<title>` and the class on
+`<body>`: `layout-standard` or `layout-mirrored`. The mirrored class swaps
+the two dials through the `order` rules in `css/layout.css`.
+`tests/cluster_ui/test_cluster_ui_layouts.py` fails if the two files drift
+apart, so a markup change is made in `index.html` and copied to
+`index_mirrored.html`.
+
+---
+
+## File layout
+
+There is no build step, no npm and no bundler. All scripts are classic
+`<script src>` files, because browsers block ES modules on `file://` (Option A
+below). Each script is wrapped in a function and registers its API on the
+global `Cluster` object, and the entry points load them in dependency order.
+
+| File | Concern |
+| --- | --- |
+| `css/base.css` | Page reset and global typography |
+| `css/dials.css` | Round dial panels: speed readout, limit sign, autopilot badge, gear selector, battery readout |
+| `css/scene.css` | Centre scene panel and its header (indicators, temperature, clock, automation status) |
+| `css/warning.css` | Warning-triangle overlay and the dimmed scene |
+| `css/layout.css` | Three-column grid, mirrored-layout switch, narrow single-column fallback (loaded last) |
+| `js/config.js` | `Cluster` namespace, URL parameters (`host`, `port`, `lang`), `DEFAULT_SNAPSHOT` (loaded first) |
+| `js/util.js` | Math and canvas helpers |
+| `js/gauge_common.js` | Tick geometry and needle drawing shared by both gauges |
+| `js/speed_gauge.js` | Speed gauge, needle smoothing and digital km/h readout |
+| `js/pedal_gauge.js` | POWER/REGEN pedal gauge and its smoothing |
+| `js/scene.js` | Driving-scene canvas: lanes, ego sprite, per-lane lead vehicles |
+| `js/warning.js` | Warning overlay driven by `warning_triangle_active`, German/English text |
+| `js/indicators.js` | Turn-indicator blinking |
+| `js/clock.js` | Payload clock with local-time fallback |
+| `js/render.js` | Applies one payload: merges it over `DEFAULT_SNAPSHOT` and updates all widgets |
+| `js/connection.js` | WebSocket connection and recovery (see "Connection recovery") |
+| `js/main.js` | Start-up sequence (loaded last) |
+
+A new payload field usually needs a change in `js/render.js` or in the widget
+script that shows it. A new script or stylesheet must be added to both entry
+points in the same position.
+
+### Browser cache
+
+A plain `python -m http.server` sends no cache headers, so a running browser
+keeps `css/` and `js/` in its memory cache and may use the old files after an
+update, even on reload. `setup_pi.py` therefore serves the folder itself with
+`Cache-Control: no-cache` (`--serve-only` serves without the other setup
+steps): the browser revalidates every file, unchanged files cost a
+`304 Not Modified`, and updated files take effect on the next load, including
+the page's automatic reload. With another server, restart the browser after
+updating the files, or reload with Ctrl+F5 while developing.
 
 ---
 
@@ -116,7 +170,8 @@ python3 cluster_ui/setup_pi.py
 This avoids any execute-bit issues on the Pi because the helper is launched
 directly with Python. The helper will:
 1. Stop a previous `cluster_ui` HTTP server on the selected port, if one exists.
-2. Start a local HTTP server on port `8080` (background by default).
+2. Start a local HTTP server on port `8080` in the background
+   (`setup_pi.py --serve-only`, see "Browser cache" below).
 3. Open Chromium in kiosk mode pointing at the Windows WebSocket server.
 
 Before running it, make sure the Pi network configuration is already in place
@@ -135,10 +190,10 @@ python3 cluster_ui/setup_pi.py --win-ip 192.168.1.10 --no-open
 
 #### Manual
 
-1. Copy or clone this repository on the Pi (at least the `cluster_ui/` folder is required).
-2. Serve `cluster_ui/` via a local HTTP server on the Pi:
-   - `cd cluster_ui`
-   - `python3 -m http.server 8080`
+1. Copy or clone this repository on the Pi. At least the whole `cluster_ui/`
+   folder is required, including `css/` and `js/`.
+2. Serve `cluster_ui/` via a local HTTP server on the Pi (foreground, stop with Ctrl+C):
+   - `python3 cluster_ui/setup_pi.py --serve-only --http-port 8080`
 3. Open on the Pi browser:
    - `http://127.0.0.1:8080/index.html?host=<WINDOWS_IP>&port=8765`
    - Example: `http://127.0.0.1:8080/index.html?host=192.168.1.10&port=8765`
@@ -159,7 +214,7 @@ If the UI stays static and does not receive live updates:
 ## Connection recovery
 
 The page keeps reconnecting on its own; a restart of `main.py` needs no
-manual reload. While `main.py` is not listening, the Windows firewall drops
+manual reload. The logic lives in `js/connection.js`. While `main.py` is not listening, the Windows firewall drops
 connection attempts without an answer, so a browser attempt would otherwise
 stay in the CONNECTING state for minutes.
 

@@ -208,6 +208,13 @@ can run on the same Windows machine as the simulator or on a separate Raspberry
 Pi display client. Setup, network configuration, and the signal status table are
 in [`../cluster_ui/README.md`](../cluster_ui/README.md).
 
+The page needs no build step. `index.html` (speed gauge left) and
+`index_mirrored.html` (pedal gauge left) are thin entry points that differ
+only by their title and a body class. Both load the same stylesheets from
+`cluster_ui/css/` and the same classic scripts from `cluster_ui/js/`, one per
+concern (configuration, gauges, scene, warning overlay, payload rendering,
+connection), so the page also works when opened directly from disk.
+
 The page reconnects on its own after a restart of `main.py`: a connection
 attempt that does not open within 3 s is replaced, a silent connection is
 dropped after 6 s, and after 30 s without data the page reloads itself. The

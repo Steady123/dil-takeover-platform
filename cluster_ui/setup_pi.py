@@ -1,9 +1,18 @@
 #!/usr/bin/env python3
-"""Raspberry Pi setup helper for the browser-based cluster display."""
+"""Raspberry Pi setup helper for the browser-based cluster display.
+
+The helper serves ``cluster_ui/`` over HTTP and opens Chromium in kiosk mode.
+It serves the files with ``Cache-Control: no-cache``: the page loads its
+styles and scripts from ``css/`` and ``js/``, and without that header a
+running Chromium keeps the old files in its memory cache after an update,
+so a reload could combine new HTML with old scripts.
+"""
 
 from __future__ import annotations
 
 import argparse
+import functools
+import http.server
 import os
 import shutil
 import signal
@@ -16,7 +25,35 @@ from urllib.parse import urlencode
 
 HTTP_LOG_PATH = Path("/tmp/cluster_http_server.log")
 CHROMIUM_CANDIDATES = ("chromium-browser", "chromium")
+HTTP_BIND_ADDRESS = "127.0.0.1"
 _HTTP_LOG_TAIL_BYTES = 4096
+_SERVE_ONLY_FLAG = "--serve-only"
+
+
+class NoCacheRequestHandler(http.server.SimpleHTTPRequestHandler):
+    """Static-file handler that makes the browser revalidate every file.
+
+    ``no-cache`` still lets the browser keep a copy, but it must ask the
+    server before using it. The handler answers that conditional request
+    with ``304 Not Modified`` while the file is unchanged, so revalidation
+    stays cheap, and an updated file is picked up on the next load.
+    """
+
+    def end_headers(self) -> None:
+        """Add the cache header to every response."""
+        self.send_header("Cache-Control", "no-cache")
+        super().end_headers()
+
+
+def serve_directory(directory: Path, http_port: int, bind: str = HTTP_BIND_ADDRESS) -> None:
+    """Serve ``directory`` with :class:`NoCacheRequestHandler` until interrupted."""
+    handler = functools.partial(NoCacheRequestHandler, directory=str(directory))
+    with http.server.ThreadingHTTPServer((bind, http_port), handler) as server:
+        print(f"Serving {directory} on http://{bind}:{http_port}/ (Cache-Control: no-cache)", flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
 
 
 class _Colours:
@@ -117,6 +154,15 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_false",
         help="Do not launch Chromium; print the URL instead.",
     )
+    parser.add_argument(
+        _SERVE_ONLY_FLAG,
+        dest="serve_only",
+        action="store_true",
+        help=(
+            "Only serve cluster_ui/ on --http-port in the foreground (no-cache headers) "
+            "until Ctrl+C; no cleanup, no browser."
+        ),
+    )
     parser.set_defaults(open_browser=True)
     return parser
 
@@ -159,7 +205,7 @@ def _stop_previous_http_servers(http_port: int, script_dir: Path, console: _Cons
         pid = int(pid_text)
         process_result = _run_command("ps", "-p", str(pid), "-o", "args=")
         command_line = process_result.stdout.strip()
-        if "http.server" in command_line and str(script_dir) in command_line:
+        if _is_cluster_http_server(command_line, script_dir):
             os.kill(pid, signal.SIGTERM)
             stopped_any = True
             console.info(f"Stopped existing cluster_ui HTTP server (PID {pid}).")
@@ -173,20 +219,33 @@ def _stop_previous_http_servers(http_port: int, script_dir: Path, console: _Cons
         time.sleep(1)
 
 
+def _is_cluster_http_server(command_line: str, script_dir: Path) -> bool:
+    """Return whether a process command line is a cluster_ui server started by this helper.
+
+    Matches the current ``setup_pi.py --serve-only`` server and the plain
+    ``python3 -m http.server --directory <cluster_ui>`` used by older versions.
+    """
+    if str(script_dir) not in command_line:
+        return False
+    return _SERVE_ONLY_FLAG in command_line or "http.server" in command_line
+
+
+def _http_server_command(script_dir: Path, http_port: int) -> list[str]:
+    """Return the command that serves ``script_dir`` with no-cache headers."""
+    return [
+        sys.executable,
+        str(script_dir / Path(__file__).name),
+        _SERVE_ONLY_FLAG,
+        "--http-port",
+        str(http_port),
+    ]
+
+
 def _start_http_server(script_dir: Path, http_port: int, console: _Console) -> int:
     console.info(f"Starting HTTP server on port {http_port} (serving: {script_dir}) ...")
     with HTTP_LOG_PATH.open("a", encoding="utf-8") as log_file:
         process = subprocess.Popen(  # noqa: S603
-            [
-                sys.executable,
-                "-m",
-                "http.server",
-                str(http_port),
-                "--bind",
-                "127.0.0.1",
-                "--directory",
-                str(script_dir),
-            ],
+            _http_server_command(script_dir, http_port),
             stdout=log_file,
             stderr=subprocess.STDOUT,
             start_new_session=True,
@@ -281,6 +340,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     console = _Console()
     script_dir = Path(__file__).resolve().parent
+
+    if args.serve_only:
+        try:
+            serve_directory(script_dir, args.http_port)
+        except OSError as error:
+            console.error(f"Cannot serve on {HTTP_BIND_ADDRESS}:{args.http_port}: {error}")
+            return 1
+        return 0
 
     try:
         _stop_previous_http_servers(args.http_port, script_dir, console)

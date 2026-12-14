@@ -204,15 +204,15 @@ Primary ownership:
 - Runtime display wiring: `application/app_builder.py` → `_build_display()`
 - Cluster transport/update loop: `application/cluster_display.py`
 - UI payload schema: `application/cluster_snapshot.py`
-- Browser consumer: `cluster_ui/index.html` and the mirrored layout `cluster_ui/index_mirrored.html`
+- Browser consumer: `cluster_ui/js/` (payload rendering in `render.js`, one script per widget, reconnect logic in `connection.js`) and `cluster_ui/css/`, loaded by the entry points `cluster_ui/index.html` and `cluster_ui/index_mirrored.html`
 
 Use this split:
 
 - Change `application/app_builder.py` or `DisplayMode` when the runtime should choose a new sink or combination of sinks.
 - Change `application/cluster_display.py` when the publish cadence or server lifecycle changes.
 - Change `application/cluster_snapshot.py` when a new field is added to the WebSocket payload or an existing field is remapped.
-- Change `cluster_ui/index.html` when the browser needs to render new payload fields.
-- Change both layout files together. Their WebSocket reconnect logic must stay identical, which `tests/cluster_ui/test_cluster_ui_connection.py` enforces.
+- Change `cluster_ui/js/render.js` or the widget script that shows the value when the browser needs to render new payload fields. Add a field with a fallback value to `DEFAULT_SNAPSHOT` in `cluster_ui/js/config.js`.
+- Both layouts share all scripts and stylesheets. The two entry points differ only by `<title>` and the body class (`layout-standard` or `layout-mirrored`), which `tests/cluster_ui/test_cluster_ui_layouts.py` enforces. A markup change, a new script or a new stylesheet therefore goes into both files.
 
 Checklist:
 
@@ -297,7 +297,7 @@ Prefer updating focused tests in the layer you touched.
 - `tests/application/` – app-builder wiring, CLI/profile entry points, display wiring, control-loop lifecycle, cluster snapshot/display/server
 - `tests/infrastructure/` – hardware adapters (FFB, input readers, seat relay), audio, watchdog, telemetry
 - `tests/config/` – profile load/dump, schema validation, and study profile consistency
-- `tests/cluster_ui/` – static checks of both cluster layouts (warning text, WebSocket reconnect logic) and the Raspberry Pi setup helper
+- `tests/cluster_ui/` – static checks of the cluster UI (shared entry points, warning text, WebSocket reconnect logic) and the Raspberry Pi setup helper
 - `tests/tools/` – offline analysis and plotting contracts when telemetry schema changes
 
 ### Typical follow-up expectations
