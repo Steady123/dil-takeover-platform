@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>SURT Single Task (8 Rectangles)</title>
+    <style>
+        html, body {
+            margin: 0; padding: 0;
+            height: 100%; width: 100%;
+            background-color: black;
+            font-family: Arial, sans-serif;
+            color: white;
+            overflow: hidden;
+        }
+        #startScreen {
+            position: fixed;
+            top: 50%; left: 50%;
+            transform: translate(-50%, -50%);
+            text-align: center;
+            z-index: 10;
+        }
+        #configPanel {
+            background-color: #222;
+            padding: 20px;
+            border: 2px solid #666;
+            border-radius: 8px;
+            display: inline-block;
+            text-align: left;
+        }
+        #configPanel label {
+            display: block;
+            margin-bottom: 10px;
+        }
+        #configPanel input {
+            width: 200px;
+            margin-top: 4px;
+        }
+        #taskArea {
+            display: none;
+        }
+        .quadrant {
+            position: absolute;
+            width: 25%; height: 50%;
+            overflow: hidden; cursor: pointer;
+        }
+        .q1 { top: 0; left: 0; }
+        .q2 { top: 0; left: 25%; }
+        .q3 { top: 0; left: 50%; }
+        .q4 { top: 0; left: 75%; }
+        .q5 { top: 50%; left: 0; }
+        .q6 { top: 50%; left: 25%; }
+        .q7 { top: 50%; left: 50%; }
+        .q8 { top: 50%; left: 75%; }
+        .cross-line {
+            position: absolute;
+            background-color: white;
+            z-index: 1;
+        }
+        .horizontal-line {
+            top: 50%; left: 0;
+            width: 100%; height: 2px;
+        }
+        .vertical-line-25 {
+            top: 0; left: 25%;
+            width: 2px; height: 100%;
+        }
+        .vertical-line-50 {
+            top: 0; left: 50%;
+            width: 2px; height: 100%;
+        }
+        .vertical-line-75 {
+            top: 0; left: 75%;
+            width: 2px; height: 100%;
+        }
+        .distractor {
+            position: absolute;
+            width: 24px;
+            height: 24px;
+            border: 2px solid #56B4E9;
+            background-color: transparent;
+            transform: none;
+        }
+        .distractor-altcolor {
+            border-color: #CC79A7;
+            background-color: rgba(204, 121, 167, 0.14);
+        }
+        .distractor-square {
+            border-radius: 2px;
+        }
+        .distractor-circle {
+            border-radius: 50%;
+        }
+        .distractor-diamond {
+            border-radius: 0;
+            transform: rotate(45deg);
+        }
+        .distractor-targetlike {
+            width: 30px;
+            height: 30px;
+            border: 3px solid #56B4E9;
+            background-color: rgba(86, 180, 233, 0.18);
+            border-radius: 0;
+            transform: rotate(45deg);
+        }
+        .target {
+            position: absolute;
+            width: 36px;
+            height: 36px;
+            border: 4px solid #E69F00;
+            background-color: rgba(230, 159, 0, 0.24);
+            border-radius: 0;
+            transform: rotate(45deg);
+        }
+        .output {
+            position: absolute;
+            bottom: 10px;
+            width: 100%; text-align: center;
+            font-size: 18px;
+            z-index: 3;
+        }
+        .button {
+            padding: 6px 12px;
+            background: #444;
+            border: none;
+            color: white;
+            font-size: 14px;
+            cursor: pointer;
+            margin-top: 10px;
+        }
+        #stopButton {
+            position: absolute;
+            top: 10px; right: 10px;
+            z-index: 20;
+        }
+    </style>
+</head>
+<body>
+
+<div id="startScreen">
+    <h1 style="color:white; margin-bottom: 10px;">SURT SINGLE TASK (8 RECTANGLES)</h1>
+    <div id="configPanel">
+        <label>Participant ID:<br><input type="text" id="participantID" value="P01"></label>
+        <label>Number of Trials:<br><input type="number" id="numTrials" value="300"></label>
+        <label>Distractors per Trial:<br><input type="number" id="distractors" value="600"></label>
+        <label>Stimulus Timeout (ms):<br><input type="number" id="stimulusTimeout" value="1000"></label>
+        <label>Total Trial Time (ms):<br><input type="number" id="totalTrialTime" value="1250"></label>
+        <label>Random Seed:<br><input type="text" id="randomSeed" value="12345"></label>
+        <button class="button" onclick="startTask()">Start Task</button>
+    </div>
+</div>
+
+<div id="taskArea">
+    <div class="cross-line horizontal-line"></div>
+    <div class="cross-line vertical-line-25"></div>
+    <div class="cross-line vertical-line-50"></div>
+    <div class="cross-line vertical-line-75"></div>
+    <div class="quadrant q1" data-quadrant="1"></div>
+    <div class="quadrant q2" data-quadrant="2"></div>
+    <div class="quadrant q3" data-quadrant="3"></div>
+    <div class="quadrant q4" data-quadrant="4"></div>
+    <div class="quadrant q5" data-quadrant="5"></div>
+    <div class="quadrant q6" data-quadrant="6"></div>
+    <div class="quadrant q7" data-quadrant="7"></div>
+    <div class="quadrant q8" data-quadrant="8"></div>
+    <div class="output" id="output">Task running...</div>
+    <button class="button" id="stopButton" onclick="stopTask()">Stop</button>
+</div>
+
+<script>
+    const NUM_QUADRANTS = 8;
+
+    let quadrants, output, participantID;
+    let trialData = [];
+    let trialStartTime = null;
+    let responseGiven = false;
+    let timeoutID = null;
+    let nextTrialTimeoutID = null;
+    let currentTrial = 0;
+    let targetQuadrant = null;
+    let running = false;
+    let waitingForFirstClick = false;
+
+    let totalTrials, distractorsPerTrial, stimulusTimeout, totalTrialTime;
+    let randomSeedValue = '12345';
+    let random = Math.random;
+
+    function hashSeed(seedText) {
+        let h = 2166136261 >>> 0;
+        for (let i = 0; i < seedText.length; i++) {
+            h ^= seedText.charCodeAt(i);
+            h = Math.imul(h, 16777619);
+        }
+        return h >>> 0;
+    }
+
+    function createSeededRandom(seed) {
+        let state = seed >>> 0;
+        if (state === 0) state = 0x6D2B79F5;
+        return function () {
+            state = (state + 0x6D2B79F5) >>> 0;
+            let t = state;
+            t = Math.imul(t ^ (t >>> 15), t | 1);
+            t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+            return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+    }
+
+    function setSeed(seedInput) {
+        randomSeedValue = String(seedInput ?? '').trim();
+        if (!randomSeedValue) randomSeedValue = '12345';
+
+        const numericSeed = Number(randomSeedValue);
+        const seed = Number.isFinite(numericSeed)
+            ? (numericSeed >>> 0)
+            : hashSeed(randomSeedValue);
+
+        random = createSeededRandom(seed);
+    }
+
+    function clearQuadrants() {
+        document.querySelectorAll('.quadrant').forEach(q => q.innerHTML = '');
+    }
+
+    function randomPosition(quadrant) {
+        const qWidth = quadrant.clientWidth;
+        const qHeight = quadrant.clientHeight;
+        const x = random() * (qWidth - 40);
+        const y = random() * (qHeight - 40);
+        return { left: x, top: y };
+    }
+
+    function addDistractors() {
+        const guaranteedOrder = ['distractor-square', 'distractor-circle', 'distractor-diamond', 'distractor-targetlike'];
+        const weightedPool = ['distractor-square', 'distractor-circle', 'distractor-square', 'distractor-circle', 'distractor-diamond', 'distractor-targetlike'];
+
+        for (let i = 0; i < distractorsPerTrial; i++) {
+            const qIndex = Math.floor(random() * NUM_QUADRANTS) + 1;
+            const quadrant = document.querySelector(`.q${qIndex}`);
+            const pos = randomPosition(quadrant);
+            const dist = document.createElement('div');
+            const variant = i < guaranteedOrder.length
+                ? guaranteedOrder[i]
+                : weightedPool[Math.floor(random() * weightedPool.length)];
+
+            dist.classList.add('distractor');
+            dist.classList.add(variant);
+            if (random() < 0.35) {
+                dist.classList.add('distractor-altcolor');
+            }
+            dist.style.left = `${pos.left}px`;
+            dist.style.top = `${pos.top}px`;
+            quadrant.appendChild(dist);
+        }
+    }
+
+    function showTarget() {
+        clearQuadrants();
+        responseGiven = false;
+        targetQuadrant = Math.floor(random() * NUM_QUADRANTS) + 1;
+        const targetDiv = document.createElement('div');
+        targetDiv.classList.add('target');
+        const quadrant = document.querySelector(`.q${targetQuadrant}`);
+        const pos = randomPosition(quadrant);
+        targetDiv.style.left = `${pos.left}px`;
+        targetDiv.style.top = `${pos.top}px`;
+        quadrant.appendChild(targetDiv);
+        addDistractors();
+        trialStartTime = new Date().getTime();
+
+        timeoutID = setTimeout(() => {
+            if (!responseGiven) {
+                responseGiven = true;
+                recordTrial(null, true);
+            }
+        }, stimulusTimeout);
+    }
+
+    function recordTrial(clickedQuadrant, timeout) {
+        const rt = timeout ? null : (new Date().getTime() - trialStartTime);
+        trialData.push({
+            trial: currentTrial + 1,
+            targetQuadrant,
+            clickedQuadrant: clickedQuadrant ? parseInt(clickedQuadrant) : null,
+            correct: clickedQuadrant ? (parseInt(clickedQuadrant) === targetQuadrant) : false,
+            responseTime_ms: rt,
+            responseTime_s: rt ? (rt / 1000).toFixed(2) : null,
+            timeout: timeout,
+            trialStart_epoch_ms: trialStartTime
+        });
+        currentTrial++;
+        clearQuadrants();
+        if (running && currentTrial < totalTrials) {
+            const remaining = Math.max(0, totalTrialTime - (rt || stimulusTimeout));
+            clearTimeout(nextTrialTimeoutID);
+            nextTrialTimeoutID = setTimeout(nextTrial, remaining);
+        } else {
+            stopTask();
+        }
+    }
+
+    function nextTrial() {
+        showTarget();
+    }
+
+    function startTask() {
+        participantID = document.getElementById('participantID').value;
+        totalTrials = parseInt(document.getElementById('numTrials').value);
+        distractorsPerTrial = parseInt(document.getElementById('distractors').value);
+        stimulusTimeout = parseInt(document.getElementById('stimulusTimeout').value);
+        totalTrialTime = parseInt(document.getElementById('totalTrialTime').value);
+        setSeed(document.getElementById('randomSeed').value);
+
+        clearTimeout(timeoutID);
+        clearTimeout(nextTrialTimeoutID);
+        clearQuadrants();
+        document.getElementById('startScreen').style.display = 'none';
+        document.getElementById('taskArea').style.display = 'block';
+        quadrants = document.querySelectorAll('.quadrant');
+        output = document.getElementById('output');
+        currentTrial = 0;
+        trialData = [];
+        running = true;
+        waitingForFirstClick = true;
+        output.innerText = "Click any quadrant to begin...";
+    }
+
+    function stopTask() {
+        running = false;
+        clearTimeout(timeoutID);
+        clearTimeout(nextTrialTimeoutID);
+        clearQuadrants();
+        output.innerText = "Task stopped. Download your results.";
+        document.getElementById("taskArea").style.display = "none";
+        document.getElementById("startScreen").style.display = "block";
+        downloadCSV();
+    }
+
+    async function downloadCSV() {
+        const now = new Date();
+        const fileName = `${participantID}_${String(now.getFullYear()).slice(2)}${String(now.getMonth()+1).padStart(2,'0')}${String(now.getDate()).padStart(2,'0')}_${String(now.getHours()).padStart(2,'0')}${String(now.getMinutes()).padStart(2,'0')}.csv`;
+        let csv = "Trial,TargetQuadrant,ClickedQuadrant,Correct,ResponseTime_ms,ResponseTime_s,Timeout,TrialStart_epoch_ms\n";
+        trialData.forEach(row => {
+            csv += `${row.trial},${row.targetQuadrant},${row.clickedQuadrant},${row.correct},${row.responseTime_ms},${row.responseTime_s},${row.timeout},${row.trialStart_epoch_ms}\n`;
+        });
+        const blob = new Blob([csv], { type: 'text/csv' });
+        if (window.showSaveFilePicker) {
+            try {
+                const handle = await window.showSaveFilePicker({
+                    suggestedName: fileName,
+                    types: [{ description: 'CSV file', accept: { 'text/csv': ['.csv'] } }]
+                });
+                const writable = await handle.createWritable();
+                await writable.write(blob);
+                await writable.close();
+                return;
+            } catch (e) {
+                if (e.name === 'AbortError') return;
+            }
+        }
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = fileName;
+        a.click();
+    }
+
+    document.querySelectorAll('.quadrant').forEach(q => {
+        q.addEventListener('click', () => {
+            if (waitingForFirstClick) {
+                waitingForFirstClick = false;
+                output.innerText = "Task running...";
+                nextTrial();
+                return;
+            }
+            if (trialStartTime && !responseGiven) {
+                if (new Date().getTime() - trialStartTime > stimulusTimeout) return;
+                clearTimeout(timeoutID);
+                const clickedQuadrant = q.getAttribute('data-quadrant');
+                responseGiven = true;
+                recordTrial(clickedQuadrant, false);
+            }
+        });
+    });
+</script>
+</body>
+</html>

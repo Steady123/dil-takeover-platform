@@ -1,0 +1,177 @@
+{
+  "schema_version": 1,
+  "wheel": "SDL2",
+  "simulator": "CARMAKER",
+  "hardware": {
+    "setup": "DRIVING_SIMULATOR_HM"
+  },
+  "orchestrator": {
+    "target_mode": "FULL_RANGE",
+    "target_angle_limit_deg": 20.0,
+    "post_init_state": "AUTOMATED_DRIVING"
+  },
+  "algorithms": {
+    "auto_control": {
+      "strategy": "PID_CONTROLLER",
+      "pid": {
+        "Kp": 1147.5,
+        "Ki": 1800.0,
+        "Kd": 65.0,
+        "max_output_torque": 32000.0,
+        "friction_ff_enabled": false,
+        "friction_ff_offset": 200.0,
+        "friction_ff_deadzone_deg": 1.0,
+        "friction_ff_smooth_deg": 0.5,
+        "conditional_integration_enabled": true,
+        "integration_zone_deg": 2.0,
+        "integration_max_velocity_deg_s": 50.0,
+        "rate_limit_enabled": false,
+        "max_torque_rate_per_s": 250000.0,
+        "zero_cross_reset_enabled": true,
+        "vel_ff_enabled": true,
+        "Kff": 30.0,
+        "derivative_on_measurement": false,
+        "back_calc_enabled": true,
+        "Kb": 0.5,
+        "d_fade_enabled": true,
+        "d_fade_velocity_deg_s": 10.0,
+        "d_fade_error_deg": 1.5
+      }
+    },
+    "takeover": {
+      "strategy": "THRESHOLD",
+      "threshold": {
+        "max_angle_error_deg": 5.0,
+        "max_angle_error_abs_deg": 10.0,
+        "max_vel_error_deg_s": 50.0,
+        "soft_accel_threshold": 0.05,
+        "hard_accel_threshold": 0.95,
+        "brake_takeover_threshold": 0.1,
+        "startup_grace_cycles": 100,
+        "hard_enter_cycles": 10,
+        "hard_exit_cycles": 20,
+        "soft_enter_cycles": 5,
+        "soft_exit_cycles": 10,
+        "abs_angle_release_deg": 8.0,
+        "torque_hard_threshold": 20000.0,
+        "estimator_angle_gain": 100.0,
+        "estimator_vel_gain": 40.0,
+        "estimator_accel_gain": 5.0,
+        "estimator_accel_noise_floor_deg_s2": 0.0,
+        "estimator_tau": 0.05,
+        "estimator_deadband_deg": 2.0,
+        "estimator_deadband_vel_deg_s": 20.0
+      }
+    },
+    "steering_feel": {
+      "model": "SCHEDULED_STEERING_FEEL",
+      "scheduled": {
+        "spring_stiffness_low": 250.0,
+        "spring_stiffness_high": 900.0,
+        "angle_softsat_deg": 16.0,
+        "damper_low": 32.0,
+        "damper_high": 62.0,
+        "friction_static": 750.0,
+        "friction_coulomb": 420.0,
+        "friction_vs_deg_s": 18.0,
+        "friction_smooth_deg_s": 10.0,
+        "standstill_speed_kmh": 5.0,
+        "full_force_speed_kmh": 40.0,
+        "standstill_factor": 0.15,
+        "min_wheel_velocity_deg_s": 20.0,
+        "lateral_ff_enabled": true,
+        "lateral_ff_gain": 1050.0,
+        "lateral_ff_max_force": 8000.0,
+        "total_max_force": 30000.0,
+        "final_slew_rate": 88000.0,
+        "dt_min": 0.0001,
+        "dt_max": 0.05
+      }
+    }
+  },
+  "transitions": {
+    "blending": {
+      "torque_blend_time_s": 0.3,
+      "steering_blend_time_s": 0.0,
+      "steering_auto_to_manual_blend_time_s": 1.0,
+      "steering_manual_to_re_engage_blend_time_s": 0.0,
+      "re_engage_setpoint_ramp_time_s": 1.2,
+      "auto_to_manual_max_slew_deg_s": 60.0
+    },
+    "re_engage": {
+      "validation_cycles": 20,
+      "max_angle_error_deg": 45.0,
+      "max_wheel_center_deviation_deg": 45.0,
+      "grace_cycles": 100
+    },
+    "dwell": {
+      "min_override_dwell_cycles": 0,
+      "min_manual_dwell_cycles": 0
+    },
+    "takeover_vibration": {
+      "enabled": true,
+      "duration_ms": 700,
+      "frequency_hz": 12.0,
+      "amplitude": 5000
+    }
+  },
+  "manual_writes": {
+    "manual_write_steering": true,
+    "manual_write_accel": true,
+    "manual_write_brake": true
+  },
+  "simulators": {
+    "mock": {
+      "maneuver": "LANE_CHANGE",
+      "amplitude_deg": 90.0,
+      "vehicle_speed_kmh": 100.0,
+      "maneuver_delay_s": 2.0,
+      "maneuver_duration_s": 6.0
+    },
+    "carmaker_adapter": {
+      "worker_sleep_s": 0.001,
+      "warmup_reads": 3,
+      "stale_timeout_s": 0.1
+    }
+  },
+  "fault_injection": {
+    "steering": {
+      "enabled": false,
+      "mode": "ANGLE_OFFSET",
+      "trigger_distance_m": 0.0,
+      "target_delta_deg": 0.0,
+      "ramp_time_s": 1.0,
+      "max_abs_delta_deg": 90.0,
+      "once_per_run": true
+    }
+  },
+  "safety": {
+    "watchdog": {
+      "enabled": true,
+      "max_loop_dt_s": 0.02,
+      "loop_overrun_max_cycles": 5,
+      "stale_sim_max_cycles": 50,
+      "max_sample_age_s": 0.0,
+      "endstop_buffer_deg": 30.0,
+      "endstop_max_cycles": 20,
+      "stall_torque_threshold": 25000.0,
+      "stall_velocity_threshold": 5.0,
+      "stall_max_cycles": 50,
+      "mismatch_torque_threshold": 25000.0,
+      "mismatch_velocity_threshold": 50.0,
+      "mismatch_max_cycles": 50,
+      "runaway_angle_rate_deg": 1.5,
+      "runaway_max_cycles": 20,
+      "stuck_fault_max_cycles": 500,
+      "auto_shutdown_enabled": true
+    }
+  },
+  "telemetry": {
+    "file": "default.csv"
+  },
+  "display": {
+    "mode": "BOTH",
+    "cluster_host": "127.0.0.1",
+    "cluster_port": 8765
+  }
+}

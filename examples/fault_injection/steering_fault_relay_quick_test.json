@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "wheel": "MOCK",
+  "simulator": "CARMAKER",
+  "hardware": {
+    "setup": "DRIVING_SIMULATOR_HM"
+  },
+  "orchestrator": {
+    "post_init_state": "AUTOMATED_DRIVING"
+  },
+  "simulators": {
+    "mock": {
+      "maneuver": "LANE_CHANGE",
+      "maneuver_delay_s": 0.0,
+      "maneuver_duration_s": 3.0,
+      "vehicle_speed_kmh": 30.0
+    }
+  },
+  "fault_injection": {
+    "steering": {
+      "enabled": true,
+      "mode": "DRIVER_OVERRIDE",
+      "trigger_distance_m": 50.0,
+      "target_delta_deg": 8.0,
+      "ramp_time_s": 0.2,
+      "once_per_run": true,
+      "seat_relay_vibration": {
+        "enabled": true,
+        "port": "COM3",
+        "baudrate": 9600,
+        "timeout_s": 2.0,
+        "channels": [1, 2],
+        "pulse_duration_s": 10.0,
+        "alert_delay_s": 0.0
+      }
+    }
+  },
+  "audio_cues": {
+    "enabled": true
+  },
+  "display": {
+    "mode": "CONSOLE"
+  }
+}

@@ -1,0 +1,49 @@
+name: Lint and tests
+
+# Interrogate/codespell checks remain non-blocking until the layer-by-layer
+# cleanup is complete (see docs/style_guide.md); ruff is enforced. The
+# hardware-free pytest suite is required so structural refactors keep
+# existing behaviour intact.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: ruff / interrogate / codespell
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install project and tooling
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev,hardware,plotting]"
+
+      - name: ruff
+        run: ruff check . --output-format=github
+
+      - name: interrogate (warn-only)
+        continue-on-error: true
+        run: interrogate -c pyproject.toml .
+
+      - name: codespell (warn-only)
+        continue-on-error: true
+        run: codespell --toml pyproject.toml
+
+      - name: pytest
+        run: pytest --cov=application --cov=config --cov=core --cov=domain --cov=infrastructure --cov-report=term

@@ -1,0 +1,1189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Instrument Cluster</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: #000;
+      color: #f4f4f0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+      letter-spacing: 0.03em;
+      overflow: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .cluster {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      display: grid;
+      grid-template-columns: minmax(280px, 0.92fr) minmax(330px, 1.08fr) minmax(280px, 0.92fr);
+      grid-template-rows: minmax(0, 1fr);
+      gap: clamp(12px, 2vw, 34px);
+      padding: clamp(28px, 5vh, 58px) clamp(22px, 4vw, 70px) clamp(18px, 3vh, 34px);
+      background:
+        radial-gradient(ellipse at 50% 44%, rgba(42, 50, 58, 0.34) 0%, rgba(7, 8, 10, 0.94) 45%, #000 86%),
+        linear-gradient(180deg, #050506 0%, #000 100%);
+    }
+
+    .dial-panel,
+    .scene-panel {
+      position: relative;
+      min-width: 0;
+      min-height: 0;
+    }
+
+    .dial-panel {
+      border: 1px solid rgba(255, 255, 255, 0.07);
+      background: radial-gradient(circle at 50% 45%, #17191b 0%, #090a0c 62%, #020203 100%);
+      box-shadow:
+        0 1px 0 rgba(255, 255, 255, 0.06) inset,
+        0 0 0 1px rgba(0, 0, 0, 0.9),
+        0 28px 70px rgba(0, 0, 0, 0.78);
+      aspect-ratio: 1 / 1;
+      align-self: center;
+      border-radius: 50%;
+      overflow: hidden;
+    }
+
+    .dial-panel::before {
+      content: "";
+      position: absolute;
+      inset: 3.5%;
+      border-radius: 50%;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      box-shadow: 0 0 28px rgba(255, 255, 255, 0.03) inset;
+      pointer-events: none;
+    }
+
+    .gauge-canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+
+    .dial-readout {
+      position: absolute;
+      left: 50%;
+      top: 54%;
+      transform: translate(-50%, -50%);
+      text-align: center;
+      min-width: 44%;
+      pointer-events: none;
+      z-index: 3;
+    }
+
+    .dial-number {
+      display: block;
+      font-size: clamp(58px, 7vw, 112px);
+      line-height: 0.95;
+      font-weight: 300;
+      letter-spacing: -0.04em;
+      font-variant-numeric: tabular-nums;
+      color: #f8f8f4;
+      text-shadow: 0 0 18px rgba(255, 255, 255, 0.08);
+    }
+
+    .dial-unit {
+      display: block;
+      margin-top: 8px;
+      font-size: clamp(12px, 1vw, 17px);
+      font-weight: 500;
+      letter-spacing: 0.16em;
+      color: #9da2a6;
+      text-transform: uppercase;
+    }
+
+    .dial-badges {
+      position: absolute;
+      left: 50%;
+      top: calc(54% + clamp(66px, 6.8vw, 104px));
+      transform: translateX(-50%);
+      display: flex;
+      align-items: center;
+      gap: clamp(8px, 0.9vw, 14px);
+      z-index: 4;
+      pointer-events: none;
+    }
+
+    .limit-sign {
+      width: clamp(34px, 3.4vw, 46px);
+      height: clamp(34px, 3.4vw, 46px);
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #f8f8f4;
+      color: #111;
+      border: clamp(2px, 0.24vw, 3px) solid #c9322c;
+      font-size: clamp(17px, 1.55vw, 23px);
+      font-weight: 750;
+      font-variant-numeric: tabular-nums;
+      box-shadow: 0 3px 14px rgba(0, 0, 0, 0.45);
+    }
+
+    .limit-sign.hidden {
+      visibility: hidden;
+    }
+
+    .autopilot-badge {
+      width: clamp(34px, 3.4vw, 46px);
+      height: clamp(34px, 3.4vw, 46px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      filter: grayscale(1) brightness(0.85);
+      opacity: 0.7;
+      transition: filter 0.2s ease, opacity 0.2s ease;
+    }
+
+    .autopilot-badge img {
+      width: 250%;
+      height: 250%;
+      object-fit: contain;
+      display: block;
+    }
+
+    .autopilot-badge.active {
+      filter: none;
+      opacity: 1;
+    }
+
+    .dial-subreadout {
+      position: absolute;
+      left: 50%;
+      bottom: 13%;
+      transform: translateX(-50%);
+      display: flex;
+      gap: 18px;
+      color: #b9bdc0;
+      font-size: clamp(12px, 1vw, 16px);
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+
+    .pedal-gear {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      transform: translate(-50%, -50%);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: clamp(1px, 0.45vh, 6px);
+      z-index: 3;
+      color: #51565a;
+      font-size: clamp(17px, 1.55vw, 26px);
+      font-weight: 520;
+      letter-spacing: 0.12em;
+      pointer-events: none;
+    }
+
+    .pedal-gear span {
+      display: block;
+      transition: color 160ms ease, transform 160ms ease, text-shadow 160ms ease;
+    }
+
+    .pedal-gear span.active {
+      color: #f8f8f4;
+      transform: scale(1.16);
+      text-shadow: 0 0 14px rgba(255, 255, 255, 0.16);
+    }
+
+    .battery-readout {
+      --gear-to-battery-vertical-offset: clamp(78px, 7.4vw, 118px);
+      position: absolute;
+      left: 50%;
+      top: calc(50% + var(--gear-to-battery-vertical-offset));
+      transform: translateX(-50%);
+      z-index: 3;
+      display: grid;
+      grid-auto-flow: column;
+      gap: clamp(18px, 2vw, 30px);
+      color: #f8f8f4;
+      text-align: center;
+      pointer-events: none;
+    }
+
+    .battery-readout__item {
+      display: grid;
+      gap: 1px;
+    }
+
+    .battery-readout__value {
+      font-size: clamp(14px, 1.18vw, 20px);
+      font-weight: 360;
+      line-height: 1;
+      letter-spacing: -0.02em;
+      font-variant-numeric: tabular-nums;
+      text-shadow: 0 0 14px rgba(255, 255, 255, 0.08);
+    }
+
+    .battery-readout__unit,
+    .battery-readout__label {
+      color: #8e9498;
+      font-size: clamp(8px, 0.62vw, 10px);
+      font-weight: 520;
+      letter-spacing: 0.14em;
+      line-height: 1;
+      text-transform: uppercase;
+    }
+
+    .battery-readout__unit {
+      margin-left: 0.16em;
+    }
+
+    .scene-panel {
+      align-self: center;
+      width: 100%;
+      height: auto;
+      /* Aspect ratio matches the centre/side column fr-ratio (1.08 / 0.92) so the
+         scene-panel height equals the side-column width, i.e. the dial diameter.
+         With both panels align-self: center this keeps their top edges aligned. */
+      aspect-ratio: 108 / 92;
+      max-height: 100%;
+      border: 0;
+      border-radius: 0;
+      overflow: hidden;
+      background: transparent;
+      box-shadow: none;
+    }
+
+    .scene-header {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 0;
+      z-index: 2;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      color: #9da2a6;
+      font-size: clamp(13px, 1.05vw, 17px);
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      pointer-events: none;
+    }
+
+    .scene-header__row {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: clamp(36px, 5vw, 78px);
+    }
+
+    .auto-status {
+      color: #6f757a;
+      font-size: clamp(11px, 0.9vw, 15px);
+      transition: color 160ms ease, text-shadow 160ms ease;
+    }
+
+    .auto-status.active {
+      color: #73d7e8;
+      text-shadow: 0 0 12px rgba(115, 215, 232, 0.25);
+    }
+
+    .scene-panel canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+      transition: opacity 160ms ease;
+    }
+
+    .scene-panel.warning-dim canvas {
+      opacity: 0.3;
+    }
+
+    .warning-view {
+      position: absolute;
+      inset: 0;
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      z-index: 10;
+      pointer-events: none;
+    }
+
+    .warning-view.active {
+      display: flex;
+    }
+
+    .warning-triangle {
+      width: clamp(120px, 22vw, 280px);
+      height: clamp(104px, 19vw, 242px);
+      position: relative;
+    }
+
+    .warning-triangle svg {
+      width: 100%;
+      height: 100%;
+      filter: drop-shadow(0 0 32px rgba(220, 38, 38, 0.55));
+    }
+
+    .warning-message {
+      margin-top: 1rem;
+      font-size: clamp(14px, 1.6vw, 22px);
+      font-weight: 600;
+      color: #dc2626;
+      text-shadow: 0 0 12px rgba(220, 38, 38, 0.5);
+      letter-spacing: 0.04em;
+      text-align: center;
+    }
+
+    .scene-indicator {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: clamp(28px, 2.4vw, 38px);
+      height: clamp(28px, 2.4vw, 38px);
+      font-size: clamp(24px, 1.9vw, 32px);
+      line-height: 1;
+      color: rgba(157, 162, 166, 0.18);
+      transition: color 80ms ease, text-shadow 80ms ease;
+      user-select: none;
+      pointer-events: none;
+    }
+    .scene-indicator.on {
+      color: #e1a51f;
+      text-shadow: 0 0 14px rgba(225, 165, 31, 0.55);
+    }
+
+    @media (max-width: 950px) {
+      .cluster {
+        grid-template-columns: 1fr;
+        grid-template-rows: auto auto auto;
+        overflow-y: auto;
+      }
+      .dial-panel { width: min(82vw, 420px); justify-self: center; }
+      .scene-panel { width: min(92vw, 540px); height: 340px; justify-self: center; }
+    }
+  </style>
+</head>
+<body>
+  <div class="cluster">
+    <section class="dial-panel" aria-label="Speedometer">
+      <canvas class="gauge-canvas" id="speed-gauge" aria-label="Speed gauge"></canvas>
+      <div class="dial-readout">
+        <span class="dial-number" id="speed">0</span>
+        <span class="dial-unit">km/h</span>
+      </div>
+      <div class="dial-badges">
+        <div class="limit-sign hidden" id="limit"></div>
+        <div class="autopilot-badge" id="autopilot-badge" aria-label="Autopilot indicator">
+          <img src="autopilot_wheel.png" alt="" />
+        </div>
+      </div>
+    </section>
+
+    <section class="scene-panel" aria-label="Driving scene">
+      <div class="scene-header">
+        <div class="scene-header__row">
+          <span class="scene-indicator" id="ind-left" aria-label="Left turn indicator">&#9664;</span>
+          <span><span id="temp">12°</span> · <span id="clock">--:--</span></span>
+          <span class="scene-indicator" id="ind-right" aria-label="Right turn indicator">&#9654;</span>
+        </div>
+        <span class="auto-status" id="auto-status">Ready</span>
+      </div>
+      <canvas id="scene-canvas" width="960" height="520" aria-label="Driving scene"></canvas>
+      <div class="warning-view" id="warning-view" aria-label="Steering fault warning">
+        <div class="warning-triangle">
+          <svg viewBox="0 0 100 87" xmlns="http://www.w3.org/2000/svg">
+            <polygon points="50,5 95,82 5,82" fill="none" stroke="#dc2626" stroke-width="6" stroke-linejoin="round"/>
+            <text x="50" y="70" text-anchor="middle" font-size="38" font-weight="bold" fill="#dc2626">!</text>
+          </svg>
+        </div>
+        <div class="warning-message" role="alert" aria-live="assertive">Take over steering!</div>
+      </div>
+    </section>
+
+    <section class="dial-panel" aria-label="Pedal and battery meter">
+      <canvas class="gauge-canvas" id="pedal-gauge" aria-label="Pedal demand gauge"></canvas>
+      <div class="pedal-gear" id="gear" aria-label="Active gear">
+        <span data-gear="P">P</span>
+        <span data-gear="R">R</span>
+        <span data-gear="N">N</span>
+        <span data-gear="D" class="active">D</span>
+      </div>
+      <div class="battery-readout" aria-label="Battery state and estimated range">
+        <div class="battery-readout__item">
+          <span class="battery-readout__value"><span id="soc">62</span><span class="battery-readout__unit">%</span></span>
+          <span class="battery-readout__label">SOC</span>
+        </div>
+        <div class="battery-readout__item">
+          <span class="battery-readout__value"><span id="range">312</span><span class="battery-readout__unit">km</span></span>
+          <span class="battery-readout__label">Range</span>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const params = new URLSearchParams(window.location.search);
+    const host = params.get('host') || window.location.hostname || 'localhost';
+    const port = params.get('port') || '8765';
+    const wsUrl = `ws://${host}:${port}`;
+    const warningLanguage = (params.get('lang') || navigator.language || 'en')
+      .toLowerCase()
+      .startsWith('de') ? 'de' : 'en';
+    const RECONNECT_INITIAL_DELAY_MS = 1000;
+    const RECONNECT_MAX_DELAY_MS = 2000;
+    const RECONNECT_BACKOFF_NUMERATOR = 3;
+    const RECONNECT_BACKOFF_DENOMINATOR = 2;
+    // The server re-sends the snapshot at least every 2 s as a heartbeat;
+    // if nothing arrives for this long the connection is considered dead
+    // and is forcibly re-established (silent TCP drops never fire 'close').
+    const STALE_CONNECTION_TIMEOUT_MS = 6000;
+    const STALE_CHECK_INTERVAL_MS = 2000;
+    // Use a full passenger-car scale so the gauge stays stable across normal highway speeds.
+    const SPEED_GAUGE_MAX_KMH = 240;
+    const SPEED_TICK_STEP_KMH = 5;
+    const SPEED_LABEL_STEP_KMH = 20;
+    const SPEED_DIGITAL_UPDATE_MS = 500;
+    const SPEED_GAUGE_SMOOTHING = 0.16;
+    const SPEED_GAUGE_SNAP_THRESHOLD_KMH = 0.02;
+    // Gauge degrees use the canvas helper below: 0° points up after degToRad's -90° offset.
+    // Increasing values sweep clockwise, with values above 360° continuing around the dial.
+    const GAUGE_START_DEG = 225;
+    const GAUGE_END_DEG = 495;
+    const PEDAL_BRAKE_START_DEG = 270;
+    const PEDAL_BRAKE_END_DEG = 210;
+    const PEDAL_ACCEL_START_DEG = 270;
+    const PEDAL_ACCEL_END_DEG = 450;
+    const PEDAL_TICK_STEP_PCT = 5;
+    const PEDAL_MAJOR_TICK_STEP_PCT = 20;
+    const PEDAL_GAUGE_SMOOTHING = 0.03;
+    const PEDAL_GAUGE_SNAP_THRESHOLD_PCT = 0.05;
+    const ADJACENT_LANE_FAR_MULTIPLIER = 2.85;
+    const ADJACENT_LANE_NEAR_MULTIPLIER = 2.45;
+    const LEAD_W_NEAR_PX = 200;
+    const LEAD_W_FAR_PX = 42;
+    // Aspect (height / width) of the cropped traffic_rear sprite content.
+    const LEAD_SPRITE_ASPECT = 0.85;
+    // Perspective focal length (in metres) for projecting lead-object
+    // distance to screen depth. Larger values flatten the curve; smaller
+    // values push mid-range objects further toward the horizon.
+    const LEAD_PERSPECTIVE_FOCAL_M = 6;
+    // Fraction of the road depth used by the nearest-anchor (distM = 0).
+    // Keeping this below 1.0 moves the "zero distance" point a bit
+    // forward into the scene so that even very close objects do not sit
+    // right on top of the ego vehicle.
+    const LEAD_NEAR_ANCHOR_T = 0.82;
+    // Per-frame smoothing factor for lead-object distance interpolation.
+    // ~0.18 reaches the target in ~12 frames (≈200 ms at 60 Hz), which
+    // matches the ~5 Hz snapshot push rate without visible jumps.
+    const LEAD_DISTANCE_SMOOTHING = 0.18;
+    const LEAD_DISTANCE_SNAP_THRESHOLD_M = 0.05;
+    // When a far target distance disappears, ease the sprite past the
+    // horizon (100 m) before dropping it, so objects fade naturally
+    // instead of popping out.
+    const LEAD_DISTANCE_DROP_M = 105;
+    // When a near target disappears (i.e. the ego has overtaken it),
+    // drift the sprite slightly past the near anchor so it slides off
+    // the bottom of the scene instead of rewinding toward the horizon.
+    // Must stay > -LEAD_PERSPECTIVE_FOCAL_M to avoid divide-by-zero in
+    // the perspective projection.
+    const LEAD_DISTANCE_PASS_M = -3;
+    // Distance threshold (m) below which a vanished target is treated
+    // as "overtaken" rather than "lost over the horizon".
+    const LEAD_DISTANCE_PASS_THRESHOLD_M = 25;
+    // Per-frame decay of the fade-out alpha while a lead is exiting,
+    // and the alpha at which we stop drawing the sprite entirely.
+    const LEAD_FADE_DECAY = 0.12;
+    const LEAD_FADE_MIN = 0.03;
+    // When a new target appears, start the animation slightly behind
+    // the real distance so the sprite eases forward into view.
+    const LEAD_DISTANCE_SPAWN_OFFSET_M = 15;
+    const COLOR_NEEDLE_NEUTRAL = '#f2f2ed';
+    const COLOR_ACCELERATOR = '#63cf99';
+    const COLOR_BRAKE = '#5ec8e6';
+    const NEEDLE_LINE_WIDTH = 0.018;
+    const GAUGE_TICK_OUTER = 0.94;
+    const GAUGE_TICK_MAJOR_INNER = 0.88;
+    const GAUGE_TICK_ZERO_INNER = 0.82;
+    const GAUGE_TICK_MEDIUM_INNER = 0.9;
+    const GAUGE_TICK_MINOR_INNER = 0.915;
+    const SPEED_LABEL_FONT_WEIGHT = 500;
+    const SPEED_LABEL_SIZE_RATIO = 0.11;
+    const SPEED_LABEL_MIN_PX = 12;
+    const PEDAL_ACTIVE_ARC_WIDTH = 0.02;
+    const SPEED_ACTIVE_ARC_WIDTH = 0.02;
+    const NEEDLE_INNER_DEFAULT = 0.22;
+    const NEEDLE_OUTER_DEFAULT = 0.78;
+    const SPEED_NEEDLE_INNER = 0.3;
+    const SPEED_NEEDLE_OUTER = 0.8;
+    const PEDAL_NEEDLE_INNER = 0.3;
+    const PEDAL_NEEDLE_OUTER = 0.8;
+    const DEFAULT_SNAPSHOT = {
+      speed_kmh: 0,
+      speed_limit_kmh: null,
+      gear: 'P',
+      soc_pct: 62,
+      range_km: 312,
+      auto_state: 'INIT',
+      lead_center_distance_m: 45,
+      neighbour_lane_right: false,
+      neighbour_lane_left: false,
+      indicator: 'none',
+      accelerator_pct: 0,
+      brake_pct: 0,
+      pedal_balance_pct: 0,
+      ambient_temp_c: 12,
+      clock_hhmm: '',
+      steering_fault_active: false,
+      steering_fault_driver_override: false,
+      warning_triangle_active: false,
+    };
+
+    const vehicleSprites = {
+      ego: { img: null, src: 'ego.png', crop: { sx: 4, sy: 0, sw: 1522, sh: 1024 } },
+      traffic: { img: null, src: 'traffic_rear.png', crop: { sx: 80, sy: 1, sw: 1206, sh: 1022 } },
+    };
+
+    const el = {
+      speed: document.getElementById('speed'),
+      limit: document.getElementById('limit'),
+      speedGauge: document.getElementById('speed-gauge'),
+      pedalGauge: document.getElementById('pedal-gauge'),
+      soc: document.getElementById('soc'),
+      range: document.getElementById('range'),
+      gear: document.getElementById('gear'),
+      clock: document.getElementById('clock'),
+      temp: document.getElementById('temp'),
+      autoStatus: document.getElementById('auto-status'),
+      scenePanel: document.querySelector('.scene-panel'),
+      canvas: document.getElementById('scene-canvas'),
+      warningView: document.getElementById('warning-view'),
+      warningMessage: document.querySelector('.warning-message'),
+      indLeft: document.getElementById('ind-left'),
+      indRight: document.getElementById('ind-right'),
+      autopilotBadge: document.getElementById('autopilot-badge'),
+    };
+
+    document.documentElement.lang = warningLanguage;
+    el.warningMessage.textContent = warningLanguage === 'de' ? 'Lenkung übernehmen!' : 'Take over steering!';
+
+    const speedCtx = el.speedGauge.getContext('2d');
+    const pedalCtx = el.pedalGauge.getContext('2d');
+    const sceneCtx = el.canvas.getContext('2d');
+    let lastSnap = null;
+    let currentIndicator = 'none';
+    let targetSpeedKmh = DEFAULT_SNAPSHOT.speed_kmh;
+    let animatedSpeedKmh = DEFAULT_SNAPSHOT.speed_kmh;
+    let displayedSpeedKmh = Math.round(DEFAULT_SNAPSHOT.speed_kmh);
+    let lastDigitalSpeedUpdateMs = 0;
+    let targetAcceleratorPct = DEFAULT_SNAPSHOT.accelerator_pct;
+    let targetBrakePct = DEFAULT_SNAPSHOT.brake_pct;
+    let animatedAcceleratorPct = DEFAULT_SNAPSHOT.accelerator_pct;
+    let animatedBrakePct = DEFAULT_SNAPSHOT.brake_pct;
+    // Per-lane lead-object distance state: null when no object is
+    // present in that lane. `leadTargetM` is the latest distance from
+    // the snapshot; `leadAnimM` is the smoothed value used for drawing.
+    const leadTargetM = { '-1': null, '0': null, '1': null };
+    const leadAnimM = { '-1': null, '0': null, '1': null };
+    // Per-lane fade-out alpha (1 = fully visible). Decays while the
+    // sprite is exiting the scene (either over the horizon or past the
+    // ego) so the sprite never pops out abruptly.
+    const leadAlpha = { '-1': 1, '0': 1, '1': 1 };
+    // Per-lane exit direction: 'down' = passed by the ego (drift toward
+    // LEAD_DISTANCE_PASS_M), 'up' = lost beyond the horizon (drift
+    // toward LEAD_DISTANCE_DROP_M). null when the lane is tracking a
+    // live target.
+    const leadExitDir = { '-1': null, '0': null, '1': null };
+
+    function loadSprite(sprite) {
+      const img = new Image();
+      img.onload = () => { sprite.img = img; if (lastSnap) drawScene(lastSnap); };
+      img.src = sprite.src;
+    }
+    loadSprite(vehicleSprites.ego);
+    loadSprite(vehicleSprites.traffic);
+
+    function resizeCanvas(canvas, ctx) {
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = Math.max(1, Math.round(rect.width * dpr));
+      canvas.height = Math.max(1, Math.round(rect.height * dpr));
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+    }
+
+    function resizeAll() {
+      resizeCanvas(el.speedGauge, speedCtx);
+      resizeCanvas(el.pedalGauge, pedalCtx);
+      resizeCanvas(el.canvas, sceneCtx);
+      render(lastSnap || DEFAULT_SNAPSHOT);
+      drawSpeedGauge(animatedSpeedKmh);
+      drawPedalGauge(animatedAcceleratorPct, animatedBrakePct);
+    }
+    window.addEventListener('resize', resizeAll);
+
+    function degToRad(deg) { return (deg - 90) * Math.PI / 180; }
+    function lerp(a, b, t) { return a + (b - a) * t; }
+    function clamp(value, min, max) { return Math.max(min, Math.min(max, value)); }
+    function snapIfClose(current, target, threshold) {
+      return Math.abs(target - current) < threshold ? target : current;
+    }
+
+    function polar(cx, cy, radius, deg) {
+      const rad = degToRad(deg);
+      return { x: cx + Math.cos(rad) * radius, y: cy + Math.sin(rad) * radius };
+    }
+
+    function drawNeedle(
+      ctx,
+      cx,
+      cy,
+      radius,
+      deg,
+      color,
+      innerScale = NEEDLE_INNER_DEFAULT,
+      outerScale = NEEDLE_OUTER_DEFAULT,
+    ) {
+      const tip = polar(cx, cy, radius * outerScale, deg);
+      const tail = polar(cx, cy, radius * innerScale, deg);
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = radius * NEEDLE_LINE_WIDTH;
+      ctx.lineCap = 'round';
+      ctx.shadowColor = color;
+      ctx.shadowBlur = 10;
+      ctx.beginPath();
+      ctx.moveTo(tail.x, tail.y);
+      ctx.lineTo(tip.x, tip.y);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function drawSpeedGauge(speedKmh) {
+      const w = el.speedGauge.clientWidth;
+      const h = el.speedGauge.clientHeight;
+      const cx = w / 2;
+      const cy = h / 2;
+      const radius = Math.min(w, h) * 0.46;
+      speedCtx.clearRect(0, 0, w, h);
+
+      speedCtx.save();
+      speedCtx.lineCap = 'round';
+      for (let value = 0; value <= SPEED_GAUGE_MAX_KMH; value += SPEED_TICK_STEP_KMH) {
+        const labeled = value % SPEED_LABEL_STEP_KMH === 0;
+        const medium = value % 10 === 0;
+        const t = value / SPEED_GAUGE_MAX_KMH;
+        const deg = lerp(GAUGE_START_DEG, GAUGE_END_DEG, t);
+        const outer = polar(cx, cy, radius * GAUGE_TICK_OUTER, deg);
+        const inner = polar(cx, cy, radius * (labeled ? GAUGE_TICK_MAJOR_INNER : medium ? GAUGE_TICK_MEDIUM_INNER : GAUGE_TICK_MINOR_INNER), deg);
+        speedCtx.strokeStyle = labeled ? 'rgba(246,246,240,0.86)' : medium ? 'rgba(246,246,240,0.48)' : 'rgba(246,246,240,0.28)';
+        speedCtx.lineWidth = labeled ? 2.2 : medium ? 1.3 : 0.8;
+        speedCtx.beginPath();
+        speedCtx.moveTo(inner.x, inner.y);
+        speedCtx.lineTo(outer.x, outer.y);
+        speedCtx.stroke();
+        if (labeled) {
+          const label = polar(cx, cy, radius * 0.78, deg);
+          speedCtx.fillStyle = 'rgba(246,246,240,0.9)';
+          speedCtx.font = `${SPEED_LABEL_FONT_WEIGHT} ${Math.max(SPEED_LABEL_MIN_PX, radius * SPEED_LABEL_SIZE_RATIO)}px "Segoe UI", sans-serif`;
+          speedCtx.textAlign = 'center';
+          speedCtx.textBaseline = 'middle';
+          speedCtx.fillText(String(value), label.x, label.y);
+        }
+      }
+      const speedDeg = lerp(GAUGE_START_DEG, GAUGE_END_DEG, clamp(speedKmh, 0, SPEED_GAUGE_MAX_KMH) / SPEED_GAUGE_MAX_KMH);
+      if (speedDeg > GAUGE_START_DEG) {
+        speedCtx.strokeStyle = 'rgba(246,246,240,0.85)';
+        speedCtx.lineWidth = radius * SPEED_ACTIVE_ARC_WIDTH;
+        speedCtx.beginPath();
+        speedCtx.arc(cx, cy, radius * 0.98, degToRad(GAUGE_START_DEG), degToRad(speedDeg));
+        speedCtx.stroke();
+      }
+      drawNeedle(speedCtx, cx, cy, radius, speedDeg, COLOR_NEEDLE_NEUTRAL, SPEED_NEEDLE_INNER, SPEED_NEEDLE_OUTER);
+      speedCtx.restore();
+    }
+
+    function animateSpeedGauge(nowMs) {
+      animatedSpeedKmh += (targetSpeedKmh - animatedSpeedKmh) * SPEED_GAUGE_SMOOTHING;
+      animatedSpeedKmh = snapIfClose(animatedSpeedKmh, targetSpeedKmh, SPEED_GAUGE_SNAP_THRESHOLD_KMH);
+      drawSpeedGauge(animatedSpeedKmh);
+
+      const nextDigitalSpeedKmh = Math.round(targetSpeedKmh);
+      if (
+        displayedSpeedKmh !== nextDigitalSpeedKmh
+        && nowMs - lastDigitalSpeedUpdateMs >= SPEED_DIGITAL_UPDATE_MS
+      ) {
+        displayedSpeedKmh = nextDigitalSpeedKmh;
+        lastDigitalSpeedUpdateMs = nowMs;
+        el.speed.textContent = displayedSpeedKmh;
+      }
+      window.requestAnimationFrame(animateSpeedGauge);
+    }
+
+    function animatePedalGauge() {
+      animatedAcceleratorPct += (targetAcceleratorPct - animatedAcceleratorPct) * PEDAL_GAUGE_SMOOTHING;
+      animatedBrakePct += (targetBrakePct - animatedBrakePct) * PEDAL_GAUGE_SMOOTHING;
+      animatedAcceleratorPct = snapIfClose(animatedAcceleratorPct, targetAcceleratorPct, PEDAL_GAUGE_SNAP_THRESHOLD_PCT);
+      animatedBrakePct = snapIfClose(animatedBrakePct, targetBrakePct, PEDAL_GAUGE_SNAP_THRESHOLD_PCT);
+      drawPedalGauge(animatedAcceleratorPct, animatedBrakePct);
+      window.requestAnimationFrame(animatePedalGauge);
+    }
+
+    function drawPedalGauge(acceleratorPct, brakePct) {
+      const w = el.pedalGauge.clientWidth;
+      const h = el.pedalGauge.clientHeight;
+      const cx = w / 2;
+      const cy = h / 2;
+      const radius = Math.min(w, h) * 0.46;
+      // Compute a signed net pedal value so the needle can smoothly cross the
+      // POWER/REGEN boundary instead of snapping when the active pedal changes.
+      // Positive = net power (accelerator wins), negative = net regen (brake wins).
+      const accelClamped = clamp(acceleratorPct, 0, 100);
+      const brakeClamped = clamp(brakePct, 0, 100);
+      const netPct = accelClamped - brakeClamped;
+      const brakeActive = netPct < 0;
+      const activePct = Math.abs(netPct);
+      const activeDeg = netPct >= 0
+        ? lerp(PEDAL_ACCEL_START_DEG, PEDAL_ACCEL_END_DEG, netPct / 100)
+        : lerp(PEDAL_BRAKE_START_DEG, PEDAL_BRAKE_END_DEG, -netPct / 100);
+      pedalCtx.clearRect(0, 0, w, h);
+      pedalCtx.save();
+      pedalCtx.lineCap = 'round';
+
+      const drawPedalTicks = (startDeg, endDeg, majorColor, minorColor) => {
+        for (let pct = 0; pct <= 100; pct += PEDAL_TICK_STEP_PCT) {
+          const major = pct % PEDAL_MAJOR_TICK_STEP_PCT === 0;
+          const deg = lerp(startDeg, endDeg, pct / 100);
+          const outer = polar(cx, cy, radius * GAUGE_TICK_OUTER, deg);
+          const innerFrac = pct === 0
+            ? GAUGE_TICK_ZERO_INNER
+            : (major ? GAUGE_TICK_MAJOR_INNER : GAUGE_TICK_MINOR_INNER);
+          const inner = polar(cx, cy, radius * innerFrac, deg);
+          pedalCtx.strokeStyle = pct === 0
+            ? 'rgba(246,246,240,0.72)'
+            : major ? majorColor : minorColor;
+          pedalCtx.lineWidth = major ? 2 : 0.8;
+          pedalCtx.beginPath();
+          pedalCtx.moveTo(inner.x, inner.y);
+          pedalCtx.lineTo(outer.x, outer.y);
+          pedalCtx.stroke();
+        }
+      };
+      drawPedalTicks(PEDAL_BRAKE_START_DEG, PEDAL_BRAKE_END_DEG, 'rgba(94,200,230,0.5)', 'rgba(94,200,230,0.28)');
+      drawPedalTicks(PEDAL_ACCEL_START_DEG, PEDAL_ACCEL_END_DEG, 'rgba(99,207,153,0.5)', 'rgba(99,207,153,0.28)');
+
+      pedalCtx.strokeStyle = brakeActive ? 'rgba(94,200,230,0.85)' : 'rgba(99,207,153,0.85)';
+      pedalCtx.lineWidth = radius * PEDAL_ACTIVE_ARC_WIDTH;
+      pedalCtx.beginPath();
+      const startDeg = brakeActive ? PEDAL_BRAKE_START_DEG : PEDAL_ACCEL_START_DEG;
+      pedalCtx.arc(cx, cy, radius * 0.98, degToRad(startDeg), degToRad(activeDeg), brakeActive);
+      pedalCtx.stroke();
+
+      const needleColor = brakeActive ? COLOR_BRAKE : activePct > 0 ? COLOR_ACCELERATOR : COLOR_NEEDLE_NEUTRAL;
+      drawNeedle(pedalCtx, cx, cy, radius, activeDeg, needleColor, PEDAL_NEEDLE_INNER, PEDAL_NEEDLE_OUTER);
+
+      pedalCtx.font = `600 ${Math.max(8, Math.round(radius * 0.075))}px "Inter", "Segoe UI", sans-serif`;
+      pedalCtx.textAlign = 'center';
+      pedalCtx.textBaseline = 'middle';
+      const labelRadius = radius * 0.78;
+      const PEDAL_LABEL_OFFSET_DEG = 22;
+      const powerLabelDeg = PEDAL_ACCEL_START_DEG + PEDAL_LABEL_OFFSET_DEG;
+      const regenLabelDeg = PEDAL_BRAKE_START_DEG - PEDAL_LABEL_OFFSET_DEG;
+      const powerPos = polar(cx, cy, labelRadius, powerLabelDeg);
+      const regenPos = polar(cx, cy, labelRadius, regenLabelDeg);
+      pedalCtx.fillStyle = 'rgba(99,207,153,0.85)';
+      pedalCtx.fillText('POWER', powerPos.x, powerPos.y);
+      pedalCtx.fillStyle = 'rgba(94,200,230,0.85)';
+      pedalCtx.fillText('REGEN', regenPos.x, regenPos.y);
+
+      pedalCtx.restore();
+    }
+
+    // Reused offscreen canvas for vehicle-sprite tinting. Allocating a new
+    // canvas every frame (60fps, multiple sprites) churns the GC, so keep one
+    // around and only grow it when a larger sprite needs to be rendered.
+    const _tintCanvas = document.createElement('canvas');
+
+    function drawVehicleSprite(ctx, sprite, width, height, alpha = 1, tint = null) {
+      if (!sprite.img) return;
+      ctx.save();
+      ctx.globalAlpha *= alpha;
+      if (tint) {
+        // Render the sprite into an offscreen canvas with a grayscale filter
+        // and a translucent grey overlay so road objects look distinct from
+        // the player's ego vehicle even when they share the same sprite.
+        const off = _tintCanvas;
+        const ow = Math.max(1, Math.round(width));
+        const oh = Math.max(1, Math.round(height));
+        if (off.width < ow) off.width = ow;
+        if (off.height < oh) off.height = oh;
+        const offCtx = off.getContext('2d');
+        offCtx.clearRect(0, 0, ow, oh);
+        offCtx.filter = 'grayscale(1) brightness(0.75)';
+        offCtx.drawImage(
+          sprite.img, sprite.crop.sx, sprite.crop.sy, sprite.crop.sw, sprite.crop.sh,
+          0, 0, ow, oh,
+        );
+        offCtx.filter = 'none';
+        offCtx.globalCompositeOperation = 'source-atop';
+        offCtx.fillStyle = tint;
+        offCtx.fillRect(0, 0, ow, oh);
+        offCtx.globalCompositeOperation = 'source-over';
+        ctx.drawImage(off, 0, 0, ow, oh, -width / 2, -height / 2, width, height);
+      } else {
+        ctx.drawImage(sprite.img, sprite.crop.sx, sprite.crop.sy, sprite.crop.sw, sprite.crop.sh, -width / 2, -height / 2, width, height);
+      }
+      ctx.restore();
+    }
+
+    function drawScene(snap) {
+      const w = el.canvas.clientWidth;
+      const h = el.canvas.clientHeight;
+      sceneCtx.clearRect(0, 0, w, h);
+      const cx = w / 2;
+      const horizonY = h * 0.31;
+      const nearY = h * 0.93;
+      const laneHalfNear = w * 0.18;
+      const laneHalfFar = w * 0.045;
+      const isAuto = snap && (snap.auto_state === 'AUTOMATED_DRIVING' || snap.auto_state === 'RE_ENGAGING');
+
+      const ambient = sceneCtx.createRadialGradient(cx, h * 0.44, 0, cx, h * 0.46, w * 0.54);
+      ambient.addColorStop(0, 'rgba(18,22,26,0.58)');
+      ambient.addColorStop(0.5, 'rgba(10,12,14,0.28)');
+      ambient.addColorStop(1, 'rgba(0,0,0,0)');
+      sceneCtx.fillStyle = ambient;
+      sceneCtx.fillRect(0, 0, w, h);
+
+      const nearX = (mul) => cx + mul * laneHalfNear;
+      const farX = (mul) => cx + mul * laneHalfFar;
+
+      const hasRight = !!(snap && snap.neighbour_lane_right === true);
+      const hasLeft = !!(snap && snap.neighbour_lane_left === true);
+      const rightFarMul = hasRight ? ADJACENT_LANE_FAR_MULTIPLIER : 1;
+      const rightNearMul = hasRight ? ADJACENT_LANE_NEAR_MULTIPLIER : 1;
+      const leftFarMul = hasLeft ? ADJACENT_LANE_FAR_MULTIPLIER : 1;
+      const leftNearMul = hasLeft ? ADJACENT_LANE_NEAR_MULTIPLIER : 1;
+
+      const road = sceneCtx.createLinearGradient(0, horizonY, 0, nearY);
+      road.addColorStop(0, 'rgba(50,54,58,0.0)');
+      road.addColorStop(0.18, 'rgba(50,54,58,0.04)');
+      road.addColorStop(0.5, 'rgba(52,56,60,0.22)');
+      road.addColorStop(0.7, 'rgba(68,72,76,0.32)');
+      road.addColorStop(1, 'rgba(72,76,80,0.0)');
+      sceneCtx.fillStyle = road;
+      sceneCtx.beginPath();
+      sceneCtx.moveTo(farX(-leftFarMul), horizonY);
+      sceneCtx.lineTo(farX(rightFarMul), horizonY);
+      sceneCtx.lineTo(nearX(rightNearMul), nearY);
+      sceneCtx.lineTo(nearX(-leftNearMul), nearY);
+      sceneCtx.closePath();
+      sceneCtx.fill();
+      const laneGradient = sceneCtx.createLinearGradient(0, horizonY, 0, nearY);
+      laneGradient.addColorStop(0, 'rgba(190,196,198,0.0)');
+      laneGradient.addColorStop(0.25, 'rgba(190,196,198,0.06)');
+      laneGradient.addColorStop(0.7, isAuto ? 'rgba(115,215,232,0.72)' : 'rgba(210,214,216,0.52)');
+      laneGradient.addColorStop(1, isAuto ? 'rgba(115,215,232,0.0)' : 'rgba(210,214,216,0.0)');
+      sceneCtx.save();
+      sceneCtx.lineCap = 'round';
+      sceneCtx.strokeStyle = laneGradient;
+      sceneCtx.lineWidth = 2.5;
+      for (const mul of [-1, 1]) {
+        sceneCtx.beginPath();
+        sceneCtx.moveTo(farX(mul), horizonY);
+        sceneCtx.lineTo(nearX(mul), nearY);
+        sceneCtx.stroke();
+      }
+      const neighbourGradient = sceneCtx.createLinearGradient(0, horizonY, 0, nearY);
+      neighbourGradient.addColorStop(0, 'rgba(155,160,164,0.0)');
+      neighbourGradient.addColorStop(0.25, 'rgba(155,160,164,0.04)');
+      neighbourGradient.addColorStop(0.7, 'rgba(180,186,190,0.32)');
+      neighbourGradient.addColorStop(1, 'rgba(180,186,190,0.0)');
+      function drawNeighbourLane(side, valid) {
+        if (!valid) return;
+        sceneCtx.strokeStyle = neighbourGradient;
+        sceneCtx.lineWidth = 1.5;
+        sceneCtx.setLineDash([]);
+        sceneCtx.beginPath();
+        sceneCtx.moveTo(farX(side * ADJACENT_LANE_FAR_MULTIPLIER), horizonY);
+        sceneCtx.lineTo(nearX(side * ADJACENT_LANE_NEAR_MULTIPLIER), nearY);
+        sceneCtx.stroke();
+      }
+      drawNeighbourLane(1, hasRight);
+      drawNeighbourLane(-1, hasLeft);
+      sceneCtx.restore();
+
+      // Lead vehicles: render at most one sprite per lane that currently
+      // reports a finite distance. Each lane is locked to its own
+      // perspective centre, so sprites never jump between lanes as the
+      // ObjByLane channels swap. Objects closer than 1 m are treated as
+      // "no object" — they vanish immediately with no fade or debounce.
+      function laneCentreXAt(lateral, y) {
+        // lateral in [-1, +1]: -1 = left neighbour centre, 0 = ego centre,
+        // +1 = right neighbour centre. Mirrors the perspective math used
+        // for the lane stripes.
+        const farMul = lateral * (1 + ADJACENT_LANE_FAR_MULTIPLIER) / 2;
+        const nearMul = lateral * (1 + ADJACENT_LANE_NEAR_MULTIPLIER) / 2;
+        const farCentreX = farX(farMul);
+        const nearCentreX = nearX(nearMul);
+        const tY = clamp((y - horizonY) / (nearY - horizonY), 0, 1);
+        return farCentreX + (nearCentreX - farCentreX) * tY;
+      }
+
+      const perLane = [
+        { dist: leadAnimM['-1'], available: hasLeft, lateral: -1, alpha: leadAlpha['-1'] },
+        { dist: leadAnimM['0'], available: true, lateral: 0, alpha: leadAlpha['0'] },
+        { dist: leadAnimM['1'], available: hasRight, lateral: 1, alpha: leadAlpha['1'] },
+      ];
+      const leadsToDraw = [];
+      for (const o of perLane) {
+        if (!o.available) continue;
+        if (typeof o.dist !== 'number' || !isFinite(o.dist)) continue;
+        // Allow slightly negative distances so an overtaken sprite can
+        // slide past the bottom of the scene; clamp the upper bound to
+        // the horizon and keep us well clear of the perspective focal
+        // singularity at -LEAD_PERSPECTIVE_FOCAL_M.
+        leadsToDraw.push({
+          distM: clamp(o.dist, LEAD_DISTANCE_PASS_M, 100),
+          lateral: o.lateral,
+          alpha: o.alpha,
+        });
+      }
+
+      // Draw farther sprites first so nearer ones overlap them naturally.
+      leadsToDraw.sort((a, b) => b.distM - a.distM);
+      // Perspective-scaled sprite size and position: tLead follows a
+      // pinhole-style 1/(1 + d/f) curve scaled by LEAD_NEAR_ANCHOR_T so
+      // distM=0 sits a bit forward of the road's near edge and objects
+      // with a decent distance are pushed visibly toward the horizon
+      // (instead of crowding the ego vehicle).
+      for (const lead of leadsToDraw) {
+        const tLead = LEAD_NEAR_ANCHOR_T
+          * LEAD_PERSPECTIVE_FOCAL_M
+          / (LEAD_PERSPECTIVE_FOCAL_M + lead.distM);
+        const leadY = horizonY + (nearY - horizonY) * tLead;
+        const leadX = laneCentreXAt(lead.lateral, leadY) ;
+        const leadW = LEAD_W_FAR_PX + (LEAD_W_NEAR_PX - LEAD_W_FAR_PX) * tLead;
+        const leadH = leadW * LEAD_SPRITE_ASPECT;
+        sceneCtx.save();
+        sceneCtx.translate(leadX, leadY);
+        drawVehicleSprite(sceneCtx, vehicleSprites.traffic, leadW, leadH, 0.9 * lead.alpha, 'rgba(120,128,134,0.55)');
+        sceneCtx.restore();
+      }
+
+      const egoW = Math.min(w * 0.55, 220);
+      sceneCtx.save();
+      sceneCtx.translate(cx, h - egoW * 0.25);
+      drawVehicleSprite(sceneCtx, vehicleSprites.ego, egoW * 1.25, egoW * 0.84, 0.96);
+      sceneCtx.restore();
+    }
+
+    function render(snap) {
+      lastSnap = { ...DEFAULT_SNAPSHOT, ...(snap || {}) };
+      targetSpeedKmh = clamp(Number(lastSnap.speed_kmh ?? 0), 0, SPEED_GAUGE_MAX_KMH);
+      const limitRaw = lastSnap.speed_limit_kmh;
+      const limit = limitRaw == null ? null : Math.round(limitRaw);
+      const pedalBalancePct = lastSnap.pedal_balance_pct ?? 0;
+      const fallbackAccelPct = Math.max(0, pedalBalancePct);
+      const fallbackBrakePct = Math.max(0, -pedalBalancePct);
+      const acceleratorPct = clamp(lastSnap.accelerator_pct ?? fallbackAccelPct, 0, 100);
+      const brakePct = clamp(lastSnap.brake_pct ?? fallbackBrakePct, 0, 100);
+      targetAcceleratorPct = acceleratorPct;
+      targetBrakePct = brakePct;
+
+      if (limit == null || !Number.isFinite(limit) || limit <= 0) {
+        el.limit.classList.add('hidden');
+        el.limit.textContent = '';
+      } else {
+        el.limit.classList.remove('hidden');
+        el.limit.textContent = limit;
+      }
+      el.soc.textContent = clamp(Math.round(lastSnap.soc_pct ?? 0), 0, 100);
+      el.range.textContent = Math.max(0, Math.round(lastSnap.range_km ?? 0));
+
+      const gear = (lastSnap.gear || 'P').toUpperCase();
+      for (const node of el.gear.querySelectorAll('span')) {
+        node.classList.toggle('active', node.dataset.gear === gear);
+      }
+      if (lastSnap.clock_hhmm) el.clock.textContent = lastSnap.clock_hhmm;
+      if (typeof lastSnap.ambient_temp_c === 'number') el.temp.textContent = `${lastSnap.ambient_temp_c}°`;
+
+      currentIndicator = (lastSnap.indicator || 'none').toLowerCase();
+      if (currentIndicator === 'none') {
+        el.indLeft.classList.remove('on');
+        el.indRight.classList.remove('on');
+      }
+
+      const state = lastSnap.auto_state || 'INIT';
+      const autoActive = state === 'AUTOMATED_DRIVING';
+      el.autoStatus.classList.toggle('active', autoActive);
+      el.autoStatus.textContent = autoActive ? 'Autopilot' : state.replace(/_/g, ' ').toLowerCase();
+      el.autopilotBadge.classList.toggle('active', autoActive);
+
+      updateLeadTargets(lastSnap);
+      updateWarningView(lastSnap);
+    }
+
+    function updateWarningView(snap) {
+      const warningActive = !!(snap && snap.warning_triangle_active);
+      el.warningView.classList.toggle('active', warningActive);
+      el.scenePanel.classList.toggle('warning-dim', warningActive);
+    }
+
+    function normaliseLeadDistance(value) {
+      if (typeof value !== 'number' || !isFinite(value) || value <= 1) return null;
+      return value;
+    }
+
+    function updateLeadTargets(snap) {
+      leadTargetM['-1'] = normaliseLeadDistance(snap && snap.lead_left_distance_m);
+      leadTargetM['0'] = normaliseLeadDistance(snap && snap.lead_center_distance_m);
+      leadTargetM['1'] = normaliseLeadDistance(snap && snap.lead_right_distance_m);
+    }
+
+    function stepLeadDistance(lateral) {
+      const key = String(lateral);
+      const tgt = leadTargetM[key];
+      let cur = leadAnimM[key];
+      if (tgt == null && cur == null) {
+        leadExitDir[key] = null;
+        leadAlpha[key] = 1;
+        return;
+      }
+      if (tgt == null) {
+        // Object disappeared. If it was close to the ego, treat it as
+        // an overtake and slide the sprite past the bottom of the
+        // scene; otherwise fade it back over the horizon. The
+        // direction is latched on the first frame of the exit so a
+        // sprite mid-fade doesn't reverse course.
+        if (leadExitDir[key] == null) {
+          leadExitDir[key] = cur <= LEAD_DISTANCE_PASS_THRESHOLD_M ? 'down' : 'up';
+        }
+        const exitTarget = leadExitDir[key] === 'down'
+          ? LEAD_DISTANCE_PASS_M
+          : LEAD_DISTANCE_DROP_M;
+        cur += (exitTarget - cur) * LEAD_DISTANCE_SMOOTHING;
+        leadAlpha[key] *= (1 - LEAD_FADE_DECAY);
+        const finished = leadExitDir[key] === 'down'
+          ? cur <= LEAD_DISTANCE_PASS_M + 0.2
+          : cur >= 100;
+        if (finished || leadAlpha[key] <= LEAD_FADE_MIN) {
+          leadAnimM[key] = null;
+          leadExitDir[key] = null;
+          leadAlpha[key] = 1;
+        } else {
+          leadAnimM[key] = cur;
+        }
+        return;
+      }
+      leadExitDir[key] = null;
+      leadAlpha[key] = 1;
+      if (cur == null) {
+        // New object — start a bit beyond its real distance so it
+        // eases forward into view instead of appearing in place.
+        cur = Math.min(LEAD_DISTANCE_DROP_M, tgt + LEAD_DISTANCE_SPAWN_OFFSET_M);
+      }
+      let next = cur + (tgt - cur) * LEAD_DISTANCE_SMOOTHING;
+      if (Math.abs(tgt - next) < LEAD_DISTANCE_SNAP_THRESHOLD_M) next = tgt;
+      leadAnimM[key] = next;
+    }
+
+    function animateScene() {
+      stepLeadDistance(-1);
+      stepLeadDistance(0);
+      stepLeadDistance(1);
+      if (lastSnap) drawScene(lastSnap);
+      window.requestAnimationFrame(animateScene);
+    }
+
+    let indBlink = false;
+    setInterval(() => {
+      indBlink = !indBlink;
+      const leftOn = indBlink && (currentIndicator === 'left' || currentIndicator === 'hazard');
+      const rightOn = indBlink && (currentIndicator === 'right' || currentIndicator === 'hazard');
+      el.indLeft.classList.toggle('on', leftOn);
+      el.indRight.classList.toggle('on', rightOn);
+    }, 500);
+
+    let socket = null;
+    let reconnectTimer = null;
+    let reconnectDelayMs = RECONNECT_INITIAL_DELAY_MS;
+    let lastMessageMs = 0;
+
+    function scheduleReconnect() {
+      if (reconnectTimer) return;
+      const delayMs = reconnectDelayMs;
+      reconnectDelayMs = Math.min(
+        RECONNECT_MAX_DELAY_MS,
+        Math.floor((reconnectDelayMs * RECONNECT_BACKOFF_NUMERATOR + RECONNECT_BACKOFF_DENOMINATOR - 1) / RECONNECT_BACKOFF_DENOMINATOR),
+      );
+      reconnectTimer = window.setTimeout(() => {
+        reconnectTimer = null;
+        connect();
+      }, delayMs);
+    }
+
+    function connect() {
+      const ws = new WebSocket(wsUrl);
+      ws.addEventListener('open', () => {
+        reconnectDelayMs = RECONNECT_INITIAL_DELAY_MS;
+        lastMessageMs = performance.now();
+      });
+      ws.addEventListener('message', (msg) => {
+        lastMessageMs = performance.now();
+        try { render(JSON.parse(msg.data)); } catch (e) { console.error('bad payload', e); }
+      });
+      ws.addEventListener('close', () => {
+        if (ws !== socket) return; // superseded by a newer connection
+        console.warn('cluster websocket closed');
+        render(DEFAULT_SNAPSHOT); // reset UI to idle so the browser doesn't freeze on stale data
+        scheduleReconnect();
+      });
+      ws.addEventListener('error', () => {
+        console.warn('cluster websocket error');
+        ws.close();
+        if (ws !== socket) return; // superseded by a newer connection
+        // 'close' normally fires after 'error' and schedules the reconnect,
+        // but schedule it here too so a reconnect reliably fires even if the
+        // browser suppresses the subsequent 'close' event. scheduleReconnect()
+        // is idempotent (guards on an existing timer), so this cannot double up.
+        scheduleReconnect();
+      });
+      socket = ws;
+    }
+
+    // Watchdog: a silently dropped TCP connection (Wi-Fi blip, suspended
+    // server) never fires 'close', leaving the UI frozen on stale data.
+    // The server heartbeats every couple of seconds, so a long silence
+    // means the link is dead — drop it and reconnect.
+    setInterval(() => {
+      if (!socket || socket.readyState !== WebSocket.OPEN) return;
+      if (performance.now() - lastMessageMs > STALE_CONNECTION_TIMEOUT_MS) {
+        console.warn('cluster websocket stale, forcing reconnect');
+        socket.close();
+      }
+    }, STALE_CHECK_INTERVAL_MS);
+
+    resizeAll();
+    window.requestAnimationFrame(animateSpeedGauge);
+    window.requestAnimationFrame(animatePedalGauge);
+    window.requestAnimationFrame(animateScene);
+    connect();
+    setInterval(() => {
+      if (!lastSnap || !lastSnap.clock_hhmm) {
+        const d = new Date();
+        const hh = String(d.getHours()).padStart(2, '0');
+        const mm = String(d.getMinutes()).padStart(2, '0');
+        el.clock.textContent = `${hh}:${mm}`;
+      }
+    }, 10000);
+  </script>
+</body>
+</html>

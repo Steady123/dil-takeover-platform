@@ -1,0 +1,72 @@
+# =========================
+# Python
+# =========================
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+venv/
+.venv/
+env/
+.env
+
+# Tool caches and coverage output
+.pytest_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+
+# =========================
+# Visual Studio / IDEs
+# =========================
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.dbmdl
+*.jfm
+*.pyd
+
+# =========================
+# Project specific (steer-by-wire platform)
+# =========================
+# pycarmaker is fetched and patched by setup.bat, never committed.
+pycarmaker/
+
+# Generated telemetry and logs. Study workbooks under studies/ that must be
+# versioned are added explicitly with `git add -f`.
+telemetry_run_*.xlsx
+telemetry_run_*.csv
+*.xlsx
+*.csv
+*.log
+
+# Per-run telemetry directories created by RunManager.
+runs/
+
+# Personal run profiles at the repository root (for example the output of
+# `python main.py --dump-default-profile > my_profile.json`). Shared profiles
+# belong in examples/ or studies/<study>/.
+/*.json
+
+# Generated documentation handbook (build with tools/build_docs_handbook.py)
+docs/handbook.html

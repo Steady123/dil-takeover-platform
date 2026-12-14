@@ -1,0 +1,201 @@
+# Project and tooling configuration for dil-takeover-platform.
+#
+# The repository still uses the historical flat package layout
+# (``application/``, ``config/``, ``core/``, ``domain/``, ``infrastructure/`` at the
+# repository root), but it now declares package metadata so CI and local
+# development can install the project consistently. A future source-layout
+# migration can move these packages below ``src/dil_takeover_platform/``
+# without changing the public runtime entry point.
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dil-takeover-platform"
+version = "1.0.0"
+description = "Steer-by-wire research platform for SDL2/Fanatec wheels and simulator backends."
+readme = "README.md"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    "numpy==2.4.3",
+    "websockets==15.0.1",
+]
+
+[project.optional-dependencies]
+plotting = [
+    "matplotlib==3.10.8",
+]
+hardware = [
+    "PySDL2==0.9.17",
+    "pysdl2-dll==2.32.0",
+    "pyserial==3.5",
+]
+audio = [
+    "pygame==2.6.1",
+]
+dev = [
+    "codespell==2.3.0",
+    "interrogate==1.7.0",
+    "pytest==8.3.5",
+    "pytest-cov==6.0.0",
+    "ruff==0.6.9",
+]
+all = [
+    "dil-takeover-platform[audio,dev,hardware,plotting]",
+]
+
+[project.scripts]
+dil-takeover-platform = "main:main"
+
+[tool.setuptools]
+py-modules = ["main"]
+
+[tool.setuptools.packages.find]
+include = [
+    "application*",
+    "config*",
+    "core*",
+    "domain*",
+    "infrastructure*",
+]
+exclude = [
+    "tests*",
+    "tools*",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "hardware_adapter: tests that validate hardware-adapter integration seams and may require platform-specific dependencies",
+    "environment: tests that rely on environment-specific behavior",
+]
+
+# -----------------------------------------------------------------------------
+# ruff
+# -----------------------------------------------------------------------------
+[tool.ruff]
+# README pins the project to Python 3.11.
+target-version = "py311"
+line-length = 110
+extend-exclude = [
+    ".git",
+    "__pycache__",
+    "build",
+    "dist",
+    "venv",
+    ".venv",
+]
+
+[tool.ruff.lint]
+# Enabled rule sets:
+#   D  -- pydocstyle (Google convention, see [tool.ruff.lint.pydocstyle])
+#   F  -- pyflakes (unused imports / variables, dead code, undefined names)
+#         so the lint gate catches accidental dead code automatically.
+#   I  -- isort (import order)
+#   UP -- pyupgrade (Python-version-aware modernisation)
+# ruff is enforced in CI (.github/workflows/lint.yml): any finding fails the
+# build, so run `ruff check .` before pushing.
+select = ["D", "F", "I", "UP"]
+
+# Rules intentionally disabled for the Google convention:
+#   D203 -- "1 blank line required before class docstring"
+#           Conflicts with D211 (no blank lines before class docstring),
+#           which the Google style assumes.
+#   D213 -- "Multi-line docstring summary should start at the second line"
+#           Conflicts with D212 (summary on first line), which we follow.
+ignore = ["D203", "D213"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+# __init__.py: tolerate re-export style. D104 (missing docstring in public
+# package) is enforced repo-wide; the §5 policy in docs/style_guide.md
+# requires a module docstring on every package __init__.py.
+"**/__init__.py" = ["F401"]
+# Tests do not require docstrings on every public function. The pyflakes (F)
+# findings tolerated here reflect intentional pytest idioms rather than dead
+# code: shared ``_*_shared`` helper modules are re-exported via ``from ...
+# import *`` (F401 in the helper, F403/F405 in the importer), and fixtures are
+# imported and then shadowed by same-named test parameters (F811). F841 covers
+# the occasional intentionally-unused local in assertion-only tests.
+"tests/**" = [
+    "D100", "D101", "D102", "D103", "D104",
+    "F401", "F403", "F405", "F811", "F841",
+]
+# Stand-alone scripts (per docs/style_guide.md) are not modules; do not
+# require module/function docstrings.
+"tools/**" = ["D100", "D101", "D102", "D103", "D104"]
+
+[tool.ruff.lint.isort]
+known-first-party = [
+    "application",
+    "config",
+    "core",
+    "domain",
+    "infrastructure",
+    "tests",
+    "tools",
+]
+# Keep ``from x import a as A, b as B`` on a single (parenthesised)
+# import statement instead of splitting into one ``from`` per alias.
+# Several ``tools/plots/plot_*.py`` plotters re-import helpers from
+# ``tools.plots._common`` under aliased names, and the split form was
+# both noisy and required repeated ``# noqa: E402`` markers.
+combine-as-imports = true
+
+# -----------------------------------------------------------------------------
+# interrogate
+# -----------------------------------------------------------------------------
+[tool.interrogate]
+# Docstring coverage target; reported warn-only in CI.
+fail-under = 95
+ignore-init-method = true
+ignore-init-module = false
+ignore-magic = true
+ignore-private = true
+ignore-semiprivate = true
+ignore-property-decorators = true
+ignore-nested-functions = true
+ignore-nested-classes = true
+ignore-setters = true
+exclude = [
+    "tests",
+    "tools",
+    "build",
+    "dist",
+    ".venv",
+    "venv",
+]
+verbose = 1
+quiet = false
+color = true
+
+# -----------------------------------------------------------------------------
+# codespell
+# -----------------------------------------------------------------------------
+[tool.codespell]
+# Repo-wide spell-check. Skip generated artefacts, binary files, vendored
+# Visual-Studio project files and lock-style files.
+skip = [
+    "*.csv",
+    "*.xlsx",
+    "*.log",
+    "*.pyc",
+    "*.pyd",
+    "*.so",
+    "*.sln",
+    "*.pyproj",
+    "*.user",
+    "*.suo",
+    ".git",
+    "__pycache__",
+    "build",
+    "dist",
+]
+# Words to ignore (project-specific terms / abbreviations / German leftovers
+# that will be migrated layer by layer in the documentation PRs).
+ignore-words-list = "ned,nin,fo,te,ist,als,fpr,acn,retuned,re-use,egal,positiv,negativ,unter,alle,oder,faktor,vor,startet,ende,initialisiert,methode,effekt,konstant,referenz,objekt,relativ,ser"
+check-filenames = true
+check-hidden = false
