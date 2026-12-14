@@ -156,6 +156,22 @@ If the UI stays static and does not receive live updates:
 - Verify Pi can ping Windows IP
 - Verify URL has correct `?host=<WINDOWS_IP>&port=8765`
 
+## Connection recovery
+
+The page keeps reconnecting on its own; a restart of `main.py` needs no
+manual reload. While `main.py` is not listening, the Windows firewall drops
+connection attempts without an answer, so a browser attempt would otherwise
+stay in the CONNECTING state for minutes.
+
+- An attempt that is not open after 3 s is abandoned and a fresh one starts
+  1 s later, so the page connects within about 4 s after the server listens.
+- The server sends the idle snapshot from the moment it starts and repeats
+  the current snapshot at least every 2 s. A connection without any message
+  for 6 s is replaced.
+- Last resort: after 30 s without data the page reloads itself, but only if
+  its own HTTP server still answers. With the Windows PC switched off, the
+  page therefore reloads about every 30 s.
+
 ---
 
 ## Cluster signal status

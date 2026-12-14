@@ -14,7 +14,7 @@ the layer it exercises; do not add test modules directly under `tests/`.
 | `tests/application/` | `application/` and `main.py`: app builder, control loop, CLI, displays, cluster snapshot/display/server |
 | `tests/infrastructure/` | `infrastructure/`: FFB manager, input readers, seat relay, audio, watchdog, telemetry, CarMaker adapter |
 | `tests/config/` | `config/`: profile load/dump, validation, loop-frequency scaling, study profile consistency |
-| `tests/cluster_ui/` | `cluster_ui/`: static checks of `index.html` and the Raspberry Pi setup helper |
+| `tests/cluster_ui/` | `cluster_ui/`: static checks of both layouts (warning text, WebSocket reconnect logic) and the Raspberry Pi setup helper |
 | `tests/tools/` | `tools/`: KPI computation, plotters, study-log checks and exports |
 
 Shared fixtures live in `tests/conftest.py`. Scenario helpers shared by

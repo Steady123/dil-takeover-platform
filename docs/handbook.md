@@ -208,6 +208,13 @@ can run on the same Windows machine as the simulator or on a separate Raspberry
 Pi display client. Setup, network configuration, and the signal status table are
 in [`../cluster_ui/README.md`](../cluster_ui/README.md).
 
+The page reconnects on its own after a restart of `main.py`: a connection
+attempt that does not open within 3 s is replaced, a silent connection is
+dropped after 6 s, and after 30 s without data the page reloads itself. The
+server publishes an idle snapshot from the moment it starts, so a browser that
+connects during startup receives data and heartbeats at once. Details are in
+the "Connection recovery" section of the cluster README.
+
 ## 10. Extending the project
 
 Common extension points:
