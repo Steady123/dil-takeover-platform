@@ -80,9 +80,23 @@ This makes the preview pass **idempotent**: previewing any number of times
 must leave the trajectory state untouched and (after restore) the context
 unchanged. `tests/domain/test_orchestration_flow.py` asserts this invariant.
 
-Note: with the default `BlendingConfig.re_engage_setpoint_ramp_time_s = 0.0`
-the trajectory is disabled entirely and all three passes degenerate to
-no-ops on the effective target.
+The slew cap (`BlendingConfig.re_engage_setpoint_max_slew_deg_s`) limits each
+step relative to the last setpoint of a **live** pass. The preview pass reads
+that value but never updates it, so the preview stays idempotent and shows at
+most one capped step.
+
+Note: with `BlendingConfig.re_engage_setpoint_ramp_time_s = 0.0` (default
+`1.2`) the trajectory, including its slew cap, is disabled entirely and all
+three passes degenerate to no-ops on the effective target.
+
+## Steering release during the re-engage release check
+
+`_get_raw_strategy_command()` writes `sim_steering_cmd` in `RE_ENGAGING` only
+while `StateMachine.re_engage_steering_released` is `False`. The flag is set
+by `state_machine.update()` in pass 2, so the command released in a cycle
+always matches the phase the state machine selected in that same cycle. See
+`docs/state_machine.md` -> "Release check" for the reason (CarMaker reads and
+writes the same `DM.Steer.Ang`).
 
 ## Fault-injection hook ordering contract
 

@@ -50,6 +50,7 @@ def manual_router():
             validation_cycles=5,
             max_angle_error_deg=45.0,
             grace_cycles=0,
+            release_check_cycles=0,  # validation timing only; see test_re_engage_release_check.py
         ),
         button_action_map=_TEST_ACTION_MAP,
     )

@@ -141,9 +141,9 @@ Full manual control. The toggle button starts the re-engage sequence when the pr
 | Entry condition | Toggle button in `MANUAL_DRIVING` + `\|wheel.angle\| ≤ max_wheel_center_deviation_deg` + (FULL_RANGE only) `\|wheel.angle - sim.target_angle\| ≤ max_angle_error_deg` + sim active |
 | Active strategy | `auto_control_strategy` (PID tracks effective setpoint angle) |
 | FFB output | PID torque (faded in via `TorqueBlender`) |
-| Sim steering angle | `sim.effective_target_angle` (faded in via `SteeringBlender`) |
+| Sim steering angle | `sim.effective_target_angle` (faded in via `SteeringBlender`) during validation; `None` (released, IPGDriver steers) during the release check |
 | Pedals | IPGDriver controls |
-| Possible transitions | → `AUTOMATED_DRIVING` (validation passed), → `MANUAL_DRIVING` (aborted), → `IDLE` (sim stops/pauses), → `FAULT` |
+| Possible transitions | → `AUTOMATED_DRIVING` (validation and release check passed), → `MANUAL_DRIVING` (aborted), → `IDLE` (sim stops/pauses), → `FAULT` |
 
 Validation phase before the autopilot fully takes over. See the re-engage flow below.
 
@@ -185,8 +185,8 @@ Safety shutdown state. No automatic recovery is implemented. After `stuck_fault_
 | `AUTOMATED_DRIVING` | `DRIVER_OVERRIDE` | `flags.takeover_detected = True` OR `requested_action = TOGGLE_AUTOPILOT` | `StateMachine` (level 2 / 2.5) |
 | `DRIVER_OVERRIDE` | `MANUAL_DRIVING` | `flags.takeover_detected = False` AND `override_dwell ≥ min_override_dwell_cycles` | `StateMachine` (level 2) |
 | `MANUAL_DRIVING` | `RE_ENGAGING` | `requested_action = TOGGLE_AUTOPILOT` AND `manual_dwell ≥ min_manual_dwell_cycles` AND preconditions OK (sim active, `\|wheel.angle\| ≤ max_wheel_center_deviation_deg`, FULL_RANGE: `\|wheel.angle - sim.target_angle\| ≤ max_angle_error_deg`) | `StateMachine` (level 3) |
-| `RE_ENGAGING` | `AUTOMATED_DRIVING` | `re_engage_counter ≥ validation_cycles` | `StateMachine` (level 3) |
-| `RE_ENGAGING` | `MANUAL_DRIVING` | Abort condition (takeover / sim loss / angle) | `StateMachine` (level 3) |
+| `RE_ENGAGING` | `AUTOMATED_DRIVING` | `re_engage_counter >= validation_cycles` AND `release_counter >= release_check_cycles` (release check only in FULL_RANGE) | `StateMachine` (level 3) |
+| `RE_ENGAGING` | `MANUAL_DRIVING` | Abort condition (takeover / sim loss / angle, including the release check) | `StateMachine` (level 3) |
 | any (≠ INIT/IDLE/FAULT) | `IDLE` | `sim.status < INIT_DONE` (includes CarMaker PAUSED = -8) | `StateMachine` (level 1) |
 | any | `FAULT` | `flags.safety_fault = True` / emergency stop / `FATAL_ERROR` | `StateMachine` (level -1 / 0 / 1) |
 
@@ -229,6 +229,8 @@ RE_ENGAGING (counter = 0, grace_counter = 0)
      │   run _check_re_engage_abort():
      │     ├─ ALWAYS: Emergency Stop → EMERGENCY
      │     ├─ ALWAYS: Sim not active → SIM_LOST
+     │     ├─ release check active (no grace): |wheel.angle - sim.target_angle|
+     │     │                       > max_angle_error_deg -> ANGLE_TOO_LARGE
      │     └─ after grace period (grace_counter > grace_cycles):
      │          ├─ takeover_detected → TAKEOVER (primary intervention guard in restricted modes)
      │          └─ FULL_RANGE: |wheel.angle - sim.target_angle|
@@ -237,12 +239,46 @@ RE_ENGAGING (counter = 0, grace_counter = 0)
      │
      ├─ abort condition met → MANUAL_DRIVING (re_engage_rejection = reason)
      │
-     │   re_engage_counter++
-     │   re_engage_progress = counter / validation_cycles
+     │   validation phase: re_engage_counter++
+     │     (counter reaches validation_cycles -> release check starts,
+     │      FULL_RANGE and release_check_cycles > 0 only)
+     │   release check: release_counter++, steering write released
+     │   re_engage_progress = (counter + release_counter)
+     │                        / (validation_cycles + release_check_cycles)
      │
-     └─ counter ≥ validation_cycles →
+     └─ counter >= validation_cycles and release_counter >= release_check_cycles ->
           AUTOMATED_DRIVING (re_engage_progress = 1.0)
 ```
+
+### Release check (end of RE_ENGAGING)
+
+CarMaker reads and writes the same quantity `DM.Steer.Ang`. While the steering
+DVA write is active (`MANUAL_DRIVING` and the validation phase of
+`RE_ENGAGING`), the read-back `sim.target_angle` only echoes our own command.
+The entry gate therefore compares the wheel with itself and cannot see the
+IPGDriver demand. Without further protection the demand appears only after
+`AUTOMATED_DRIVING` releases the write, and the PID then pulls the wheel
+towards an angle that may be far away.
+
+The release check closes this gap. Once `validation_cycles` have passed, the
+state machine sets `StateMachine.re_engage_steering_released` and the
+orchestrator stops writing the steering angle for `release_check_cycles`
+cycles. During these cycles `|wheel.angle - sim.target_angle| >
+max_angle_error_deg` aborts to `MANUAL_DRIVING` with `ANGLE_TOO_LARGE`, without
+grace period. The check runs in `FULL_RANGE` only; restricted modes skip the
+phase because their angle check is disabled. `release_check_cycles = 0`
+restores the previous timing.
+
+The vehicle receives the IPGDriver demand during the release check, so an
+abort cannot prevent a short steering command on the simulator side. The
+`AUTO -> MANUAL` steering blend then starts from `sim.target_angle` and returns
+the simulator to the wheel angle at the configured slew cap.
+
+The re-engage setpoint trajectory adds a second safeguard on the wheel side.
+`re_engage_setpoint_max_slew_deg_s` limits how fast the shaped PID setpoint may
+move, also after the trajectory's `ramp_time_s`, until it has caught up with
+the live target. A late jump of the target therefore never makes the wheel
+snap.
 
 > **Safety corridor in restricted modes:** In `NO_MOVEMENT` / `MINOR_MOVEMENT` the `ANGLE_TOO_LARGE` check is disabled in both the entry gate and the abort gate. After the grace period, the take-over detector (`DYN_RESISTANCE`, `BRAKE_PEDAL`, `FULL_THROTTLE`, `TORQUE_OVERRIDE`) is the primary driver-intervention path, while the watchdog remains the fallback escalation path to `FAULT`. `TORQUE_OVERRIDE` is enabled by default (`torque_hard_threshold = 20000.0`) and is disabled only when the threshold is set to `0.0`. Tune `ThresholdDetectorConfig.max_angle_error_deg`, `max_angle_error_abs_deg`, and `max_vel_error_deg_s` conservatively. Cycle-count recommendations are stated at the 100 Hz reference rate and scaled at runtime.
 
@@ -254,6 +290,9 @@ RE_ENGAGING (counter = 0, grace_counter = 0)
 | `max_angle_error_deg` | `ReEngageConfig` | 45.0 | Maximum `\|wheel.angle - sim.target_angle\|` for re-engage entry and abort (FULL_RANGE only) |
 | `max_wheel_center_deviation_deg` | `ReEngageConfig` | 45.0 | Maximum `\|wheel.angle\|` from centre (0°) for re-engage entry (all modes, entry gate only) |
 | `grace_cycles` | `ReEngageConfig` | 100 | Cycles after entry without takeover/angle checks (1 s at reference rate) |
+| `release_check_cycles` | `ReEngageConfig` | 20 | Cycles at the end of `RE_ENGAGING` with the steering write released and the angle check active without grace (200 ms at the reference rate, FULL_RANGE only, `0` = disabled) |
+| `re_engage_setpoint_ramp_time_s` | `BlendingConfig` | 1.2 | Duration in s of the smoothstep from the hand-over angle to the live target (`0.0` disables the trajectory and its slew cap) |
+| `re_engage_setpoint_max_slew_deg_s` | `BlendingConfig` | 60.0 | Maximum rate in deg/s of the shaped re-engage setpoint (`0.0` = no cap). A 45 deg hand-over within 1.2 s peaks at about 56 deg/s and is not affected. |
 | `min_override_dwell_cycles` | `StateDwellConfig` | 0 | Minimum hold time of `DRIVER_OVERRIDE` before falling back to `MANUAL_DRIVING` (mode-flutter suppression). Restricted modes (`NO_MOVEMENT` / `MINOR_MOVEMENT`) should set at least `20` reference cycles (200 ms). |
 | `min_manual_dwell_cycles` | `StateDwellConfig` | 0 | Minimum hold time of `MANUAL_DRIVING` before a `TOGGLE_AUTOPILOT` press is accepted. Toggle presses arriving earlier are rejected with `MIN_DWELL_NOT_REACHED`; restricted modes (`NO_MOVEMENT` / `MINOR_MOVEMENT`) should set at least `20` reference cycles (200 ms). |
 | `enabled`, `duration_ms`, `frequency_hz`, `amplitude` | `TakeoverVibrationConfig` | `True`, 700, 12.0, 5000 | SDL2 sine vibration cue emitted immediately on `AUTOMATED_DRIVING` → `DRIVER_OVERRIDE`. The profile config accepts `frequency_hz` in Hz; the cue converts it to the SDL2 wrapper’s existing internal centihertz (`Hz * 100`) representation before issuing the effect. |
@@ -262,9 +301,10 @@ RE_ENGAGING (counter = 0, grace_counter = 0)
 ### Behaviour during RE_ENGAGING
 
 1. **Grace period** (`grace_cycles` cycles): `context.flags.takeover_suppressed_by_grace` is set so downstream consumers know the take-over signal is intentionally being ignored. The take-over flag itself is **not** mutated; the original detector output stays observable in the telemetry. The PID controller builds up torque and pulls the steering wheel towards the setpoint angle.
-2. **Validation phase**: from cycle `grace_cycles+1` up to `validation_cycles` – normal monitoring is active. `re_engage_progress` rises linearly from 0.0 to 1.0.
-3. **Success**: after `validation_cycles` cycles → `AUTOMATED_DRIVING`.
-4. **Abort**: any abort condition sets `re_engage_rejection` and returns to `MANUAL_DRIVING`.
+2. **Validation phase**: from cycle `grace_cycles+1` up to `validation_cycles` – normal monitoring is active. `re_engage_progress` rises linearly from 0.0 to 1.0 across the validation phase and the release check.
+3. **Release check** (`FULL_RANGE`, `release_check_cycles > 0`): the steering write is released for `release_check_cycles` cycles and the angle check runs against the real simulator target without grace period (see "Release check" above).
+4. **Success**: after `validation_cycles + release_check_cycles` cycles → `AUTOMATED_DRIVING`.
+5. **Abort**: any abort condition sets `re_engage_rejection` and returns to `MANUAL_DRIVING`.
 
 ### SteeringBlender during RE_ENGAGING
 
@@ -354,7 +394,7 @@ The `SteeringTargetMode` is a profile-level constant that applies for the entire
 | `AUTOMATED_DRIVING` | ✅ Standard | ✅ Wheel held at 0° | ✅ Wheel held at ±limit | PID active in every mode. |
 | `DRIVER_OVERRIDE` | ✅ | ✅ | ✅ | Steering-feel model active; mode only influences the previous AUTO set-point (via SteeringBlender start angle). |
 | `MANUAL_DRIVING` | ✅ | ✅ | ✅ | Mode becomes relevant again at the next re-engage attempt. |
-| `RE_ENGAGING` | ✅ Angle-check active | ⚠️ No angle-delta check, TAKEOVER only | ⚠️ No angle-delta check, TAKEOVER only | In restricted modes subject protection relies solely on `ThresholdDetectorConfig`. Center-proximity check (`SDL2_WHEEL_NOT_CENTERED`) is always active. |
+| `RE_ENGAGING` | ✅ Angle-check active, release check | ⚠️ No angle-delta check, TAKEOVER only | ⚠️ No angle-delta check, TAKEOVER only | In restricted modes subject protection relies solely on `ThresholdDetectorConfig` and the release check is skipped. Center-proximity check (`SDL2_WHEEL_NOT_CENTERED`) and the setpoint slew cap are always active. |
 | `FAULT` | ✅ | ✅ | ✅ | Torque forced to 0; mode irrelevant. |
 
 **Legend:** ✅ = recommended, ⚠️ = supported with increased tuning responsibility, ❌ = not tested.

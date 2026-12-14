@@ -125,8 +125,8 @@ either value use the 100 Hz reference rate.
 | `algorithms.takeover.threshold` | `ThresholdDetectorConfig` | `ThresholdDetectorConfig()` | Takeover thresholds |
 | `algorithms.steering_feel.model` | `SteeringModel` | `SCHEDULED_STEERING_FEEL` | Steering-feel model for MANUAL mode |
 | `algorithms.steering_feel.scheduled` | `ScheduledSteeringFeelConfig` | `ScheduledSteeringFeelConfig()` | `ScheduledSteeringFeelModel` parameters |
-| `transitions.blending` | `BlendingConfig` | `BlendingConfig()` | Torque and steering blend times |
-| `transitions.re_engage` | `ReEngageConfig` | `ReEngageConfig()` | Re-engage validation and grace period |
+| `transitions.blending` | `BlendingConfig` | `BlendingConfig()` | Torque and steering blend times, re-engage setpoint S-curve (`re_engage_setpoint_ramp_time_s`, default 1.2 s) and its rate cap (`re_engage_setpoint_max_slew_deg_s`, default 60 deg/s, `0.0` = no cap) |
+| `transitions.re_engage` | `ReEngageConfig` | `ReEngageConfig()` | Re-engage validation, grace period and release check (`release_check_cycles`, default 20 reference cycles, FULL_RANGE only, `0` = disabled): the steering write is released at the end of `RE_ENGAGING` and a wheel too far from the real simulator target aborts with `ANGLE_TOO_LARGE`. See [`docs/state_machine.md`](../../docs/state_machine.md#release-check-end-of-re_engaging). |
 | `transitions.dwell` | `StateDwellConfig` | `StateDwellConfig()` | Minimum dwell times for `DRIVER_OVERRIDE` and `MANUAL_DRIVING` |
 | `manual_writes` | `ManualWriteConfig` | `ManualWriteConfig()` | Which steering and pedal DVA channels are forwarded in MANUAL mode |
 | `simulators.mock` | `MockSimConfig` | `MockSimConfig()` | Manoeuvre type, amplitude and speed |

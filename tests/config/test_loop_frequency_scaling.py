@@ -38,7 +38,7 @@ def test_scaled_profile_converts_cycle_and_per_cycle_values_without_mutation() -
             soft_enter_cycles=5,
             soft_exit_cycles=10,
         ),
-        re_engage=ReEngageConfig(validation_cycles=20, grace_cycles=100),
+        re_engage=ReEngageConfig(validation_cycles=20, grace_cycles=100, release_check_cycles=15),
         dwell=StateDwellConfig(
             min_override_dwell_cycles=11,
             min_manual_dwell_cycles=23,
@@ -47,6 +47,8 @@ def test_scaled_profile_converts_cycle_and_per_cycle_values_without_mutation() -
     )
 
     runtime = profile.scaled_for_loop_hz(200)
+    assert runtime.re_engage.release_check_cycles == 30
+    assert profile.re_engage.release_check_cycles == 15
 
     assert runtime.takeover.startup_grace_cycles == 200
     assert runtime.takeover.hard_enter_cycles == 20

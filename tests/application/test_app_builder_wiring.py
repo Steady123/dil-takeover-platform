@@ -7,6 +7,7 @@ import pytest
 from application.app_builder import build
 from config.hardware_config import HardwareConfig
 from config.run_profile import (
+    BlendingConfig,
     DisplayMode,
     HardwareSetupConfig,
     ManualWriteConfig,
@@ -75,6 +76,16 @@ class TestRunProfileSurvivesWiring:
         profile = RunProfile(re_engage=ReEngageConfig(grace_cycles=17))
         orch = _build_orchestrator_from_profile(profile)
         assert orch.state_machine._re_engage_grace_cycles == SystemConfig.scale_cycle_count(17)
+
+    def test_re_engage_release_check_cycles_propagates(self) -> None:
+        profile = RunProfile(re_engage=ReEngageConfig(release_check_cycles=13))
+        orch = _build_orchestrator_from_profile(profile)
+        assert orch.state_machine._release_check_cycles == SystemConfig.scale_cycle_count(13)
+
+    def test_re_engage_setpoint_max_slew_propagates(self) -> None:
+        profile = RunProfile(blending=BlendingConfig(re_engage_setpoint_max_slew_deg_s=42.0))
+        orch = _build_orchestrator_from_profile(profile)
+        assert orch.re_engage_trajectory.max_slew_deg_s == pytest.approx(42.0)
 
     def test_dwell_min_override_cycles_propagates(self) -> None:
         profile = RunProfile(dwell=StateDwellConfig(min_override_dwell_cycles=11))

@@ -49,6 +49,7 @@ class TestStateMachineReEngage:
             re_engage=ReEngageConfig(
                 validation_cycles=0,
                 max_angle_error_deg=90.0,
+                release_check_cycles=0,  # instant engage needs no release check
             ),
         ))
         sm.current_state = SystemState.MANUAL_DRIVING
@@ -94,6 +95,7 @@ class TestDisengageAutopilot:
                 validation_cycles=5,
                 max_angle_error_deg=45.0,
                 grace_cycles=0,
+                release_check_cycles=0,  # validation timing only
             ),
             button_action_map=_TEST_ACTION_MAP,
         )

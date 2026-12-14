@@ -86,7 +86,8 @@ class SteeringOrchestrator:
         )
 
         self._re_engage_trajectory = ReEngageSetpointTrajectory(
-            ramp_time_s=blending.re_engage_setpoint_ramp_time_s
+            ramp_time_s=blending.re_engage_setpoint_ramp_time_s,
+            max_slew_deg_s=blending.re_engage_setpoint_max_slew_deg_s,
         )
         self._steering_fault_injector = SteeringFaultInjector(steering_fault_injection)
         self._takeover_vibration_cue = TakeoverVibrationCue(takeover_vibration)
@@ -224,8 +225,11 @@ class SteeringOrchestrator:
         if state in AUTO_STATES:
             if self.auto_control and context.sim.is_active:
                 cmd = self.auto_control.calculate(context)
-                if state == SystemState.RE_ENGAGING:
+                if (state == SystemState.RE_ENGAGING
+                        and not self.state_machine.re_engage_steering_released):
                     # Use effective target so the blender moves to a reachable angle.
+                    # Released during the release check so the simulator target
+                    # shows the real driver-model demand instead of our echo.
                     cmd.sim_steering_cmd = context.sim.effective_target_angle
                 elif self._steering_fault_injector.commands_steering:
                     cmd.sim_steering_cmd = context.sim.effective_target_angle
