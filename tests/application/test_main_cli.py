@@ -56,3 +56,45 @@ def test_packaged_console_script_can_import_main_module() -> None:
 
     assert config["project"]["scripts"]["dil-takeover-platform"] == "main:main"
     assert "main" in config["tool"]["setuptools"]["py-modules"]
+
+
+def test_no_wheel_centering_flag_disables_centering(monkeypatch) -> None:
+    captured = {}
+
+    def fake_build(profile, **kwargs):
+        captured["profile"] = profile
+        return SimpleNamespace()
+
+    class FakeControlLoop:
+        def __init__(self, components):
+            self.components = components
+
+        def run(self):
+            return None
+
+    monkeypatch.setattr(main_module, "build_app", fake_build)
+    monkeypatch.setattr(main_module, "ControlLoop", FakeControlLoop)
+
+    assert main_module.main(["--no-wheel-centering"]) == 0
+    assert captured["profile"].startup_centering.enabled is False
+
+
+def test_centering_stays_enabled_without_flag(monkeypatch) -> None:
+    captured = {}
+
+    def fake_build(profile, **kwargs):
+        captured["profile"] = profile
+        return SimpleNamespace()
+
+    class FakeControlLoop:
+        def __init__(self, components):
+            self.components = components
+
+        def run(self):
+            return None
+
+    monkeypatch.setattr(main_module, "build_app", fake_build)
+    monkeypatch.setattr(main_module, "ControlLoop", FakeControlLoop)
+
+    assert main_module.main([]) == 0
+    assert captured["profile"].startup_centering.enabled is True

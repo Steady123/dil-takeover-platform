@@ -31,6 +31,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Failed to load run profile: {e}", file=sys.stderr)
         return 2
 
+    if args.no_wheel_centering:
+        # Before build() so the saved profile.json records the effective value.
+        profile.startup_centering.enabled = False
+
     try:
         components = build_app(
             profile,
@@ -59,6 +63,11 @@ def _build_parser() -> argparse.ArgumentParser:
         "--dump-default-profile",
         action="store_true",
         help="Print a complete default RunProfile JSON template and exit.",
+    )
+    parser.add_argument(
+        "--no-wheel-centering",
+        action="store_true",
+        help="Skip the slow startup centering of the steering wheel.",
     )
     parser.add_argument(
         "--participant",

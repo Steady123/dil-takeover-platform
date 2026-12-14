@@ -26,6 +26,8 @@ def validate_profile(profile: RunProfile) -> None:
     profile = profile.scaled_for_loop_hz(SystemConfig.LOOP_HZ)
     _validate_hardware_setup(profile)
     _validate_carmaker_adapter(profile)
+    _validate_blending(profile)
+    _validate_startup_centering(profile)
     _validate_takeover_vs_watchdog(profile)
     _validate_watchdog_self_consistency(profile)
     _validate_restricted_mode(profile)
@@ -41,6 +43,79 @@ def _validate_carmaker_adapter(profile: RunProfile) -> None:
     cfg = profile.carmaker_adapter
     if cfg.auto_start_delay_s < 0.0:
         raise ValueError("CarMakerAdapterConfig.auto_start_delay_s must be non-negative")
+
+
+def _validate_blending(profile: RunProfile) -> None:
+    """Reject negative auto-entry ramp parameters (deg/s and s)."""
+    cfg = profile.blending
+    if cfg.auto_entry_setpoint_max_rate_deg_s < 0.0:
+        raise ValueError(
+            "BlendingConfig.auto_entry_setpoint_max_rate_deg_s must be non-negative (0.0 disables the ramp)"
+        )
+    if cfg.auto_entry_setpoint_min_ramp_time_s < 0.0:
+        raise ValueError("BlendingConfig.auto_entry_setpoint_min_ramp_time_s must be non-negative")
+
+
+# Warning thresholds for the startup centering (not hard limits).
+_CENTERING_TORQUE_WARN_FRACTION = 0.25
+_CENTERING_RATE_WARN_DEG_S = 30.0
+
+
+def _validate_startup_centering(profile: RunProfile) -> None:
+    """Reject impossible and warn about aggressive startup-centering values."""
+    cfg = profile.startup_centering
+    if not cfg.enabled:
+        return
+
+    positive_fields = (
+        "tolerance_deg",
+        "max_rate_deg_s",
+        "max_torque",
+        "max_tracking_error_s",
+        "settle_velocity_deg_s",
+        "settle_time_s",
+        "settle_timeout_s",
+    )
+    for name in positive_fields:
+        value = getattr(cfg, name)
+        if not math.isfinite(value) or value <= 0.0:
+            raise ValueError(f"StartupCenteringConfig.{name} must be positive, got {value}")
+
+    for name in ("target_deg", "max_tracking_error_deg"):
+        if not math.isfinite(getattr(cfg, name)):
+            raise ValueError(f"StartupCenteringConfig.{name} must be finite")
+    half_range_deg = HardwareConfig.MAX_WHEEL_ROTATION_DEG / 2.0
+    if abs(cfg.target_deg) + cfg.tolerance_deg >= half_range_deg:
+        raise ValueError(
+            f"StartupCenteringConfig.target_deg={cfg.target_deg} with tolerance_deg="
+            f"{cfg.tolerance_deg} reaches the wheel end stop at +-{half_range_deg} deg"
+        )
+
+    torque_limit = HardwareConfig.MAX_SAFE_TORQUE_COMMAND
+    if cfg.max_torque > torque_limit:
+        raise ValueError(
+            f"StartupCenteringConfig.max_torque={cfg.max_torque} exceeds "
+            f"HardwareConfig.MAX_SAFE_TORQUE_COMMAND={torque_limit}"
+        )
+    if cfg.max_tracking_error_deg <= cfg.tolerance_deg:
+        raise ValueError(
+            f"StartupCenteringConfig.max_tracking_error_deg={cfg.max_tracking_error_deg} must be "
+            f"larger than tolerance_deg={cfg.tolerance_deg}"
+        )
+
+    if cfg.max_torque > _CENTERING_TORQUE_WARN_FRACTION * torque_limit:
+        warnings.warn(
+            f"StartupCenteringConfig.max_torque={cfg.max_torque} is above "
+            f"{_CENTERING_TORQUE_WARN_FRACTION:.0%} of the hardware limit; the driver may not be "
+            "able to hold the wheel against the centering routine.",
+            stacklevel=2,
+        )
+    if cfg.max_rate_deg_s > _CENTERING_RATE_WARN_DEG_S:
+        warnings.warn(
+            f"StartupCenteringConfig.max_rate_deg_s={cfg.max_rate_deg_s} is above "
+            f"{_CENTERING_RATE_WARN_DEG_S} deg/s; the centering is meant to be slow.",
+            stacklevel=2,
+        )
 
 
 def _validate_takeover_vs_watchdog(profile: RunProfile) -> None:

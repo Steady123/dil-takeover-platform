@@ -80,14 +80,28 @@ This makes the preview pass **idempotent**: previewing any number of times
 must leave the trajectory state untouched and (after restore) the context
 unchanged. `tests/domain/test_orchestration_flow.py` asserts this invariant.
 
-The slew cap (`BlendingConfig.re_engage_setpoint_max_slew_deg_s`) limits each
-step relative to the last setpoint of a **live** pass. The preview pass reads
-that value but never updates it, so the preview stays idempotent and shows at
-most one capped step.
+The trajectory has two triggers, both evaluated in pass 3 only (never in the
+preview pass):
 
-Note: with `BlendingConfig.re_engage_setpoint_ramp_time_s = 0.0` (default
-`1.2`) the trajectory, including its slew cap, is disabled entirely and all
-three passes degenerate to no-ops on the effective target.
+* `RE_ENGAGING` entered from a manual state, fixed duration
+  `BlendingConfig.re_engage_setpoint_ramp_time_s` (default 1.2 s);
+* `AUTOMATED_DRIVING` entered from `INIT` or `IDLE` (start-up, end of a
+  CarMaker pause), duration
+  `max(auto_entry_setpoint_min_ramp_time_s, 1.5 * |target - wheel| / auto_entry_setpoint_max_rate_deg_s)`
+  (defaults 1.0 s and 30 deg/s). On the entry cycle the take-over detector
+  still sees the old state and is inactive; from the next cycle on the
+  preview pass hands it the shaped setpoint, so a wheel that starts far from
+  the target does not trigger an `ABS_ANGLE` take-over.
+
+The slew cap (`BlendingConfig.re_engage_setpoint_max_slew_deg_s`) applies to
+both triggers. It limits each step relative to the last setpoint of a
+**live** pass. The preview pass reads that value but never updates it, so
+the preview stays idempotent and shows at most one capped step.
+
+Setting `re_engage_setpoint_ramp_time_s = 0.0` and
+`auto_entry_setpoint_max_rate_deg_s = 0.0` disables the trajectory, including
+its slew cap, entirely; all three passes then degenerate to no-ops on the
+effective target.
 
 ## Steering release during the re-engage release check
 
@@ -106,7 +120,7 @@ relative to `StateMachine.update()` is part of the experiment design:
 | Hook | Mode | Position | Why |
 |---|---|---|---|
 | `apply_before_state_machine()` | `DRIVER_OVERRIDE` | after takeover detector, **before** state machine | It raises `flags.takeover_detected` / `takeover_reason` so the state machine reacts in the *same* cycle. Moving it after the state machine delays the injected override by one tick. |
-| `apply_after_state_machine()` | `ANGLE_OFFSET` | **after** state machine, before `_select_command` | It rewrites the effective steering target for the control strategies. It must not influence transition decisions, but the strategies must see the faulted target. |
+| `apply_after_state_machine()` | `ANGLE_OFFSET` | **after** state machine, before `_select_command` | It rewrites the effective steering target for the control strategies. It must not influence transition decisions, but the strategies must see the faulted target. The orchestrator passes `hold_trigger=re_engage_trajectory.active`: a fault that is due while the setpoint ramp still runs starts only after the ramp, anchored on the live target, so neither the wheel nor the vehicle steering command jumps. |
 
 A broken reorder does not raise — it shifts injected events by one control
 cycle and quietly skews study data. If you touch `_run_perception()` or
@@ -114,10 +128,13 @@ cycle and quietly skews study data. If you touch `_run_perception()` or
 
 ## Strategy reset on state-family transitions
 
-`_select_command` resets the auto-control strategy when transitioning
-manual→auto and the steering-feel strategy when transitioning auto→manual,
-*before* asking the strategy for a command, so stale integrators never leak
-across a hand-over.
+`_select_command` resets the auto-control strategy on every entry into the
+auto-state group from any other state (MANUAL, INIT or IDLE, e.g. after a
+CarMaker pause) and the steering-feel strategy on every entry into the
+manual-state group from any other state, *before* asking the strategy for a
+command, so stale integrators never leak across a hand-over or a pause.
+Transitions inside a group (`RE_ENGAGING -> AUTOMATED_DRIVING`,
+`DRIVER_OVERRIDE -> MANUAL_DRIVING`) keep the strategy state.
 
 ## The `_finalise_command` pipeline
 

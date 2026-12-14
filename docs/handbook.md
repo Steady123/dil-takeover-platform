@@ -83,6 +83,18 @@ python main.py --dump-default-profile > my_profile.json
 python main.py --profile my_profile.json
 ```
 
+Startup sequence of `ControlLoop.run()`: wheel wake-up burst -> seat relay ->
+audio cues -> initial display snapshot -> **startup centering** -> wait
+`auto_start_delay_s` -> `StartSim` -> control loop. The startup centering
+turns the wheel slowly (default 10 deg/s, torque clamped to 4000 of 32767) to
+0 deg when it stands more than 5 deg away; holding the wheel, the
+emergency-stop button or Ctrl+C aborts it. It only runs when the platform
+starts the simulation itself (MOCK, or CarMaker with `auto_start` and a
+`testrun_name`). Disable it with
+`hardware.startup_centering.enabled = false` or for one run with
+`python main.py --no-wheel-centering`. Ctrl+C at the end of a run never
+centres the wheel; the next start does.
+
 See [`quick_reference.md`](quick_reference.md) for the full command list and
 [`system_tour.md`](system_tour.md) for a guided walkthrough.
 

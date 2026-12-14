@@ -1,6 +1,7 @@
 """Target-mode application and core re-engage behavior tests."""
 from tests.domain._steering_target_mode_shared import (
     _TEST_ACTION_MAP,
+    BlendingConfig,
     ButtonAction,
     ControlLoopContext,
     OrchestratorConfig,
@@ -123,6 +124,7 @@ class TestNoFalseTakeoverWithMode:
             takeover_strategy=detector,
             auto_control_strategy=PidAngleController(cfg=PIDConfig()),
             steering_feel_strategy=ScheduledSteeringFeelModel(cfg=ScheduledSteeringFeelConfig()),
+            blending=BlendingConfig(auto_entry_setpoint_max_rate_deg_s=0.0),  # legacy unshaped AUTO entry; this test is not about the entry ramp
             re_engage=ReEngageConfig(
                 validation_cycles=5,
                 max_angle_error_deg=45.0,

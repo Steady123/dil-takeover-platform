@@ -91,7 +91,7 @@ Checklist:
 7. Update `profile_io.py` and `config/run_profile/README.md` if the controller is user-selectable.
 8. Add focused tests in `tests/domain/` and wiring tests in `tests/application/`.
 
-`SteeringOrchestrator` resets the auto-control strategy when a manual-state group transitions back into an auto-state group, so `reset_state()` must leave the controller safe for re-entry.
+`SteeringOrchestrator` resets the auto-control strategy on every entry into the auto-state group from any other state (MANUAL, INIT or IDLE), so `reset_state()` must leave the controller safe for re-entry.
 
 ---
 
@@ -156,7 +156,7 @@ Primary ownership:
 Checklist:
 
 1. Add the backend under `infrastructure/hardware/`.
-2. Implement `wake_up_sensors()`, `update_context()`, `apply_command()`, and `shutdown()`.
+2. Implement `wake_up_sensors()`, `update_context()`, `apply_command()`, and `shutdown()`. Override `steering_reading_confirmed` (default `True`) if the driver can report a placeholder angle before the first real reading; the startup centering does not move the wheel while it is `False`.
 3. Populate `context.wheel`, `context.pedals`, and button-related state consistently with the current control loop.
 4. Add or reuse a mockable test seam when hardware-free tests are needed.
 5. Register the selector in `WheelBackend` and extend `build_wheel()`.

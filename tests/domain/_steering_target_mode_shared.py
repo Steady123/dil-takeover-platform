@@ -1,7 +1,7 @@
 """Tests for SteeringTargetMode: effective target computation and re-engage checks."""
 import pytest
 
-from config.run_profile import OrchestratorConfig, ReEngageConfig
+from config.run_profile import BlendingConfig, OrchestratorConfig, ReEngageConfig
 from config.run_profile.algorithm_configs import PIDConfig, ScheduledSteeringFeelConfig
 from config.run_profile.backends import SteeringTargetMode
 from config.run_profile.orchestration_configs import StateDwellConfig
@@ -36,6 +36,7 @@ def _make_router(mode: SteeringTargetMode, limit: float = 60.0) -> tuple[Steerin
         takeover_strategy=detector,
         auto_control_strategy=PidAngleController(cfg=PIDConfig()),
         steering_feel_strategy=ScheduledSteeringFeelModel(cfg=ScheduledSteeringFeelConfig()),
+        blending=BlendingConfig(auto_entry_setpoint_max_rate_deg_s=0.0),  # legacy unshaped AUTO entry; this test is not about the entry ramp
         re_engage=ReEngageConfig(
             validation_cycles=5,
             max_angle_error_deg=45.0,

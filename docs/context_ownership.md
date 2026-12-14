@@ -35,7 +35,7 @@ read-only by the domain. The two exceptions are the effective targets:
 
 | Field | Writers | Order |
 |---|---|---|
-| `sim.effective_target_angle` / `sim.effective_target_velocity` | 1. `SteeringTargetMapper.apply` (mode clamping) → 2. `ReEngageSetpointTrajectory.apply` (re-engage shaping; preview + live pass) → 3. `SteeringFaultInjector` (ANGLE_OFFSET mode only) | within `SteeringOrchestrator.step()` |
+| `sim.effective_target_angle` / `sim.effective_target_velocity` | 1. `SteeringTargetMapper.apply` (mode clamping) → 2. `ReEngageSetpointTrajectory.apply` (re-engage and INIT/IDLE -> AUTO entry shaping; preview + live pass) → 3. `SteeringFaultInjector` (ANGLE_OFFSET mode only) | within `SteeringOrchestrator.step()` |
 
 These are *derived* setpoints recomputed from `sim.target_*` every cycle —
 no writer carries state across cycles through them.

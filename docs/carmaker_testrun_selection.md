@@ -155,6 +155,8 @@ These commands are sent via the existing `CarMaker.send()` method from the pycar
    - optional seat relay connects
    - optional audio cue backend connects
    - initial display snapshot is published
+   - startup centering of the wheel (only when `auto_start` is `True` and
+     `testrun_name` is set, because only then can the simulation not run yet)
 9. If `auto_start` is `True`: wait `auto_start_delay_s`, then send `StartSim`
 10. Enter the configured control loop
 

@@ -26,6 +26,49 @@ class BlendingConfig:
     # AUTO -> MANUAL adaptive slew cap (deg/s). 0.0 = use fixed blend time.
     auto_to_manual_max_slew_deg_s: float = 60.0
 
+    # INIT/IDLE -> AUTOMATED_DRIVING setpoint S-curve from the wheel angle to the
+    # live target. Peak setpoint velocity in deg/s; 0.0 = disabled (legacy jump).
+    auto_entry_setpoint_max_rate_deg_s: float = 30.0
+    # Lower bound of the auto-entry ramp duration in s.
+    auto_entry_setpoint_min_ramp_time_s: float = 1.0
+
+
+@dataclass
+class StartupCenteringConfig:
+    """Slow wheel centering before the simulation is started.
+
+    Runs once in ``ControlLoop.run()`` between the initial display snapshot
+    and ``start_simulation()``, outside the state machine and the watchdog.
+
+    Attributes:
+        enabled: Run the routine at startup.
+        target_deg: Target wheel angle in deg.
+        tolerance_deg: Accepted band around the target in deg; a wheel already
+            inside it is not moved.
+        max_rate_deg_s: Peak setpoint velocity of the centering ramp in deg/s.
+        max_torque: Torque clamp in FFB constant-force units (32767 = hardware
+            maximum).
+        max_tracking_error_deg: Setpoint-to-wheel error in deg above which the
+            wheel counts as held or blocked.
+        max_tracking_error_s: Time in s the error must persist before the
+            routine aborts as blocked.
+        settle_velocity_deg_s: Wheel speed in deg/s below which the wheel
+            counts as standing still.
+        settle_time_s: Time in s the wheel must stay inside the band and still.
+        settle_timeout_s: Extra time in s after the ramp before the routine
+            aborts with a timeout.
+    """
+    enabled: bool = True
+    target_deg: float = 0.0
+    tolerance_deg: float = 5.0
+    max_rate_deg_s: float = 10.0
+    max_torque: float = 4000.0
+    max_tracking_error_deg: float = 15.0
+    max_tracking_error_s: float = 2.0
+    settle_velocity_deg_s: float = 5.0
+    settle_time_s: float = 0.3
+    settle_timeout_s: float = 5.0
+
 
 @dataclass
 class ReEngageConfig:

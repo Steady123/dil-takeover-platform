@@ -29,7 +29,7 @@ Consequences of this rule:
 | `backends.py` | Enums: `WheelBackend`, `SimulatorBackend`, `SteeringModel`, `AutoControlStrategy`, `TakeoverStrategy`, `SteeringTargetMode`, `ManeuverType` |
 | `algorithm_configs.py` | Parameter dataclasses for all algorithms |
 | `hardware_setup_config.py` | `HardwareSetupConfig` – named hardware setup selector |
-| `orchestration_configs.py` | `BlendingConfig`, `ReEngageConfig`, `ManualWriteConfig`, `StateDwellConfig`, `OrchestratorConfig` |
+| `orchestration_configs.py` | `BlendingConfig`, `ReEngageConfig`, `ManualWriteConfig`, `StateDwellConfig`, `OrchestratorConfig`, `StartupCenteringConfig` |
 | `safety_configs.py` | `WatchdogConfig` – thresholds for all 9 watchdog checks |
 | `mock_sim_config.py` | `MockSimConfig` – maneuver parameters for hardware-free runs |
 | `audio_cues_config.py` | `AudioCuesConfig` / `AudioCueSignalConfig` – optional runtime audio warning cues |
@@ -48,7 +48,8 @@ first, followed by algorithm choices with their parameters:
   "wheel": "MOCK",
   "simulator": "MOCK",
   "hardware": {
-    "setup": "DRIVING_SIMULATOR_HM"
+    "setup": "DRIVING_SIMULATOR_HM",
+    "startup_centering": {}
   },
   "orchestrator": {},
   "algorithms": {
@@ -118,6 +119,7 @@ either value use the 100 Hz reference rate.
 | `wheel` | `WheelBackend` | `MOCK` | `SDL2` (real hardware) or `MOCK` |
 | `simulator` | `SimulatorBackend` | `MOCK` | `CARMAKER` or `MOCK` |
 | `hardware.setup` | `HardwareSetupConfig` | `DRIVING_SIMULATOR_HM` | Named setup from `config/hardware_config.py`; selects SDL2 wheel/pedal routing |
+| `hardware.startup_centering` | `StartupCenteringConfig` | `StartupCenteringConfig()` | Slow wheel centering before `StartSim`, outside the state machine and the watchdog. Fields: `enabled` (default `true`), `target_deg` (deg, `0.0`), `tolerance_deg` (deg, `5.0`; a wheel already inside is not moved), `max_rate_deg_s` (deg/s, `10.0`), `max_torque` (FFB units, `4000.0`, about 12 % of 32767), `max_tracking_error_deg` (deg, `15.0`) and `max_tracking_error_s` (s, `2.0`) for the held/blocked abort (also triggered by torque at 90 % of `max_torque` on a motionless wheel for `max_tracking_error_s`), `settle_velocity_deg_s` (deg/s, `5.0`), `settle_time_s` (s, `0.3`), `settle_timeout_s` (s, `5.0`, extra time after the ramp). `python main.py --no-wheel-centering` disables it for one run and is recorded in `profile.json`. With `simulator = CARMAKER` it only runs when `auto_start` is `true` and `testrun_name` is set; otherwise the simulation may already run and the centering is skipped. `target_deg` must be finite and keep `target_deg +- tolerance_deg` inside the wheel range. Impossible values raise `ValueError`; `max_torque` above 25 % of `MAX_SAFE_TORQUE_COMMAND` or `max_rate_deg_s` above 30 deg/s only warn. |
 | `orchestrator` | `OrchestratorConfig` | `OrchestratorConfig()` | Steering-target mode (`FULL_RANGE` / `NO_MOVEMENT` / `MINOR_MOVEMENT`), `target_angle_limit_deg`, and `post_init_state` |
 | `algorithms.auto_control.strategy` | `AutoControlStrategy` | `PID_CONTROLLER` | Steering-angle controller for AUTOMATED mode |
 | `algorithms.auto_control.pid` | `PIDConfig` | `PIDConfig()` | PID parameters |
@@ -125,7 +127,7 @@ either value use the 100 Hz reference rate.
 | `algorithms.takeover.threshold` | `ThresholdDetectorConfig` | `ThresholdDetectorConfig()` | Takeover thresholds |
 | `algorithms.steering_feel.model` | `SteeringModel` | `SCHEDULED_STEERING_FEEL` | Steering-feel model for MANUAL mode |
 | `algorithms.steering_feel.scheduled` | `ScheduledSteeringFeelConfig` | `ScheduledSteeringFeelConfig()` | `ScheduledSteeringFeelModel` parameters |
-| `transitions.blending` | `BlendingConfig` | `BlendingConfig()` | Torque and steering blend times, re-engage setpoint S-curve (`re_engage_setpoint_ramp_time_s`, default 1.2 s) and its rate cap (`re_engage_setpoint_max_slew_deg_s`, default 60 deg/s, `0.0` = no cap) |
+| `transitions.blending` | `BlendingConfig` | `BlendingConfig()` | Torque and steering blend times and the setpoint ramps. `auto_entry_setpoint_max_rate_deg_s` (deg/s, default `30.0`, `0.0` disables) and `auto_entry_setpoint_min_ramp_time_s` (s, default `1.0`) shape the setpoint on every `INIT`/`IDLE` -> `AUTOMATED_DRIVING` entry from the wheel angle to the target; see `docs/state_machine.md`. The re-engage setpoint S-curve (`re_engage_setpoint_ramp_time_s`, default 1.2 s) has a rate cap (`re_engage_setpoint_max_slew_deg_s`, default 60 deg/s, `0.0` = no cap) that applies to both ramps |
 | `transitions.re_engage` | `ReEngageConfig` | `ReEngageConfig()` | Re-engage validation, grace period and release check (`release_check_cycles`, default 20 reference cycles, FULL_RANGE only, `0` = disabled): the steering write is released at the end of `RE_ENGAGING` and a wheel too far from the real simulator target aborts with `ANGLE_TOO_LARGE`. See [`docs/state_machine.md`](../../docs/state_machine.md#release-check-end-of-re_engaging). |
 | `transitions.dwell` | `StateDwellConfig` | `StateDwellConfig()` | Minimum dwell times for `DRIVER_OVERRIDE` and `MANUAL_DRIVING` |
 | `manual_writes` | `ManualWriteConfig` | `ManualWriteConfig()` | Which steering and pedal DVA channels are forwarded in MANUAL mode |

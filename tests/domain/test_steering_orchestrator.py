@@ -4,10 +4,17 @@ Deterministisch: blend_time_s=0 eliminiert Timing-Abhaengigkeiten.
 """
 import pytest
 
-from config.run_profile import BlendingConfig, ManualWriteConfig, StateDwellConfig, TakeoverVibrationConfig
+from config.run_profile import (
+    BlendingConfig,
+    ManualWriteConfig,
+    OrchestratorConfig,
+    StateDwellConfig,
+    TakeoverVibrationConfig,
+)
 from config.run_profile.algorithm_configs import PIDConfig, ScheduledSteeringFeelConfig
 from core.context import ControlLoopContext
 from core.enums import SystemState, TakeoverLevel
+from core.results import ControlCommand
 from domain.algorithms.steering_control.pid_angle_controller import PidAngleController
 from domain.algorithms.steering_feel.scheduled_steering_feel_model import ScheduledSteeringFeelModel
 from domain.algorithms.takeover_detection.threshold_takeover_model import ThresholdTakeoverModel
@@ -341,3 +348,70 @@ class TestTakeoverVibrationCue:
 
         assert first_manual.ffb.sine_amplitude == 4000
         assert expired.ffb.sine_amplitude == 0
+
+
+# =================================================================
+# Strategy reset on entry from INIT/IDLE
+# =================================================================
+
+class _SpySteeringFeel:
+    """Steering-feel stand-in that counts ``reset_state()`` calls."""
+
+    def __init__(self):
+        self.reset_calls = 0
+
+    def calculate(self, context):
+        return ControlCommand()
+
+    def reset_state(self):
+        self.reset_calls += 1
+
+
+def _cycle(router, context, status):
+    context.reset_flags()
+    context.sim.status = status
+    context.sim.is_active = True
+    router.step(context)
+
+
+class TestStrategyResetOnEntry:
+
+    def test_pid_integrator_cleared_after_pause_resume(self):
+        """AUTO -> IDLE (CarMaker pause) -> AUTO starts the PID from a clean state."""
+        router = _make_router()
+        context = ControlLoopContext()
+        context.wheel.angle = 1.0  # error -1 deg, inside the 2 deg integration zone
+        for _ in range(200):
+            _cycle(router, context, status=1)
+        assert router.auto_control.integral_error < -0.5
+
+        _cycle(router, context, status=-8)  # CarMaker PAUSED
+        assert context.flags.system_state == SystemState.IDLE
+
+        _cycle(router, context, status=1)
+        assert context.flags.system_state == SystemState.AUTOMATED_DRIVING
+        assert abs(router.auto_control.integral_error) < 0.05
+
+    def test_steering_feel_reset_on_entry_from_init_and_idle(self):
+        """INIT -> MANUAL and IDLE -> MANUAL both reset the steering feel."""
+        spy = _SpySteeringFeel()
+        router = SteeringOrchestrator(
+            takeover_strategy=ThresholdTakeoverModel(
+                startup_grace_cycles=0,
+                **_SINGLE_CYCLE_DEBOUNCE,
+            ),
+            auto_control_strategy=PidAngleController(cfg=PIDConfig()),
+            steering_feel_strategy=spy,
+            blending=BlendingConfig(torque_blend_time_s=0.0, steering_blend_time_s=0.0),
+            orchestrator=OrchestratorConfig(post_init_state=SystemState.MANUAL_DRIVING),
+        )
+        context = ControlLoopContext()
+
+        _cycle(router, context, status=1)
+        assert context.flags.system_state == SystemState.MANUAL_DRIVING
+        _cycle(router, context, status=-8)
+        assert context.flags.system_state == SystemState.IDLE
+        _cycle(router, context, status=1)
+        assert context.flags.system_state == SystemState.MANUAL_DRIVING
+
+        assert spy.reset_calls == 2

@@ -20,6 +20,9 @@ This guide is a quick path through the repository for new contributors.
    - connect optional seat relay,
    - connect optional audio cues,
    - publish an initial display snapshot,
+   - slow startup centering of the wheel to 0 deg
+     (`hardware.startup_centering`, skipped when CarMaker is started outside
+     the platform or with `--no-wheel-centering`),
    - call deferred simulator start (`start_simulation(auto_start_delay_s)`) so
      a configured CarMaker TestRun starts only after Python-side readiness.
 4. `ControlLoop.run()` then starts the configured-frequency loop and calls `step()` once per

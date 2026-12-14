@@ -29,6 +29,7 @@ from config.run_profile.orchestration_configs import (
     ManualWriteConfig,
     OrchestratorConfig,
     ReEngageConfig,
+    StartupCenteringConfig,
     StateDwellConfig,
     TakeoverVibrationConfig,
 )
@@ -61,6 +62,7 @@ __all__ = [
     # Orchestration Configs
     "BlendingConfig",
     "ReEngageConfig",
+    "StartupCenteringConfig",
     "StateDwellConfig",
     "TakeoverVibrationConfig",
     "ManualWriteConfig",

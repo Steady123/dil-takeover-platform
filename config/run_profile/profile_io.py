@@ -26,7 +26,7 @@ PROFILE_SCHEMA_VERSION = 1
 _LAYOUT: dict[str, Any] = {
     "wheel": "wheel",
     "simulator": "simulator",
-    "hardware": {"setup": "hardware"},
+    "hardware": {"setup": "hardware", "startup_centering": "startup_centering"},
     "orchestrator": "orchestrator",
     "algorithms": {
         "auto_control": {"strategy": "auto_control_strategy", "pid": "pid"},

@@ -26,6 +26,7 @@ from config.run_profile.orchestration_configs import (
     ManualWriteConfig,
     OrchestratorConfig,
     ReEngageConfig,
+    StartupCenteringConfig,
     StateDwellConfig,
     TakeoverVibrationConfig,
 )
@@ -40,6 +41,7 @@ class RunProfile:
     wheel: WheelBackend = WheelBackend.MOCK
     simulator: SimulatorBackend = SimulatorBackend.MOCK
     hardware: HardwareSetupConfig = HardwareSetupConfig.DRIVING_SIMULATOR_HM
+    startup_centering: StartupCenteringConfig = field(default_factory=StartupCenteringConfig)
 
     # Algorithm selection
     auto_control_strategy: AutoControlStrategy = AutoControlStrategy.PID_CONTROLLER

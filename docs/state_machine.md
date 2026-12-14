@@ -102,6 +102,8 @@ The simulator is stopped or paused. The system waits for a new simulation start.
 
 The PID controller follows `context.sim.effective_target_angle`, which is the raw simulator setpoint after `SteeringTargetMode` mapping. The driver feels resistance whenever they deviate from that effective setpoint angle. Soft accel (`TakeoverLevel.SOFT_ACCEL`) does **not** trigger a state change – only `sim_accel_override` is set.
 
+**Entry from `INIT` / `IDLE`.** The PID is reset, and `ReEngageSetpointTrajectory` starts the effective setpoint at the current wheel angle and moves it to the live target with a smoothstep S-curve. Duration: `max(auto_entry_setpoint_min_ramp_time_s, 1.5 * |target - wheel| / auto_entry_setpoint_max_rate_deg_s)`, so the ramp itself never moves faster than `auto_entry_setpoint_max_rate_deg_s`; a moving CarMaker target adds its own velocity on top (defaults: 1.0 s, 30 deg/s, `transitions.blending`). An `ANGLE_OFFSET` steering fault that is due during the ramp starts only after it. This removes the jolt when the simulation starts or resumes after a pause with the wheel away from the target. `auto_entry_setpoint_max_rate_deg_s = 0.0` restores the legacy behaviour (setpoint jumps to the target, only the torque blend softens it).
+
 ---
 
 ### DRIVER_OVERRIDE
@@ -130,7 +132,7 @@ Transition phase: the driver has taken over the steering wheel. `TorqueBlender` 
 | Pedals | configurable (`manual_write_accel`, `manual_write_brake`) |
 | Possible transitions | → `RE_ENGAGING` (toggle button), → `IDLE`, → `FAULT` |
 
-Full manual control. The toggle button starts the re-engage sequence when the preconditions are met.
+Full manual control. The toggle button starts the re-engage sequence when the preconditions are met. The steering-feel model is reset on every entry into `MANUAL_DRIVING` / `DRIVER_OVERRIDE` from a non-manual state, including `INIT` / `IDLE` with `post_init_state = MANUAL_DRIVING`.
 
 ---
 
@@ -181,7 +183,7 @@ Safety shutdown state. No automatic recovery is implemented. After `stuck_fault_
 
 | From | To | Condition | Set by |
 |---|---|---|---|
-| `INIT` / `IDLE` | `AUTOMATED_DRIVING` | `sim.status ≥ INIT_DONE` | `StateMachine` (level 1) |
+| `INIT` / `IDLE` | `AUTOMATED_DRIVING` | `sim.status ≥ INIT_DONE` (PID reset, setpoint ramp from the wheel angle, see AUTOMATED_DRIVING) | `StateMachine` (level 1) |
 | `AUTOMATED_DRIVING` | `DRIVER_OVERRIDE` | `flags.takeover_detected = True` OR `requested_action = TOGGLE_AUTOPILOT` | `StateMachine` (level 2 / 2.5) |
 | `DRIVER_OVERRIDE` | `MANUAL_DRIVING` | `flags.takeover_detected = False` AND `override_dwell ≥ min_override_dwell_cycles` | `StateMachine` (level 2) |
 | `MANUAL_DRIVING` | `RE_ENGAGING` | `requested_action = TOGGLE_AUTOPILOT` AND `manual_dwell ≥ min_manual_dwell_cycles` AND preconditions OK (sim active, `\|wheel.angle\| ≤ max_wheel_center_deviation_deg`, FULL_RANGE: `\|wheel.angle - sim.target_angle\| ≤ max_angle_error_deg`) | `StateMachine` (level 3) |

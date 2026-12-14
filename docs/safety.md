@@ -107,6 +107,43 @@ wall-clock limits such as `max_sample_age_s` are not scaled.
 
 ---
 
+## Startup centering (outside the control loop)
+
+`application/startup_centering.py` drives the wheel once, before `StartSim`
+and before the state machine and the watchdog run. It is the only actuator
+path outside the control loop, so it carries its own guards
+(`domain/orchestration/wheel_centering.py`, parameters in
+`hardware.startup_centering`):
+
+- **Torque clamp:** `max_torque` (default 4000 FFB units, about 12 % of 32767);
+  `FFBManager` still applies `MAX_SAFE_TORQUE_COMMAND` on top.
+- **Rate limit:** the setpoint follows a smoothstep with peak velocity
+  `max_rate_deg_s` (default 10 deg/s).
+- **Held or blocked wheel:** setpoint-to-wheel error above
+  `max_tracking_error_deg`, or torque at 90 % of `max_torque` or more while the
+  wheel stands still (below `settle_velocity_deg_s`), each for
+  `max_tracking_error_s`, aborts (`ABORTED_BLOCKED`); startup continues. A hand
+  that holds the wheel is therefore pushed at the clamp for at most
+  `max_tracking_error_s` (default 2 s).
+- **Timeout:** no settle within `settle_timeout_s` after the ramp aborts
+  (`ABORTED_TIMEOUT`); startup continues.
+- **Emergency-stop button:** aborts at once (`ABORTED_EMERGENCY_STOP`) and ends
+  the startup without starting the simulation, like `FAULT`.
+- **Ctrl+C or a hardware error:** aborts at once and ends the startup.
+- **Unread sensor:** if the SDL2 steering axis has not reported a value other
+  than 0, the routine does not move the wheel (`SKIPPED_UNCONFIRMED_SENSOR`).
+- **Simulation started outside the platform:** with CarMaker and
+  `auto_start = false` or no `testrun_name`, the simulation may already run,
+  so the routine is skipped and the control loop starts without delay.
+
+Every exit path sends zero torque as the last command. Ctrl+C at the end of a
+run never centres the wheel. After a blocked or timed-out centering, the
+auto-entry ramp (`transitions.blending.auto_entry_setpoint_max_rate_deg_s`)
+still moves the setpoint smoothly from the wheel angle to the target on entry
+into `AUTOMATED_DRIVING`.
+
+---
+
 ## Watchdog categories
 
 The `SafetyWatchdog` runs once per cycle, **after** Think (after `router.step()`), so

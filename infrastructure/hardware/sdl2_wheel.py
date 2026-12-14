@@ -67,6 +67,12 @@ class SDL2Wheel(BaseWheel):
             has_hat=HardwareConfig.HAS_HAT_SWITCH,
         )
 
+        # --- Steering "first real value" flag ------------------------
+        # SDL2 can report 0 for an axis until the driver fires its first
+        # event, which reads as "centred". Confirmed once any raw steering
+        # value other than 0 has been read since the device was opened.
+        self._steering_confirmed: bool = False
+
         # --- Pedal "first real value" gate ---------------------------
         # SDL2 returns 0 for any axis until the driver has fired its
         # first axis event. With PEDAL_AXIS_INVERTED=True that 0
@@ -102,7 +108,19 @@ class SDL2Wheel(BaseWheel):
 
         # Pump the OS event queue to grab that fresh, accurate reading.
         self.wrapper.poll()
-        self.wrapper.read_axis(HardwareConfig.STEERING_AXIS)
+        self._read_steering_raw()
+
+    @property
+    def steering_reading_confirmed(self) -> bool:
+        """Return whether SDL2 has reported a raw steering value other than 0."""
+        return self._steering_confirmed
+
+    def _read_steering_raw(self) -> int:
+        """Read the raw steering axis and remember the first non-zero value."""
+        raw = self.wrapper.read_axis(HardwareConfig.STEERING_AXIS)
+        if raw != 0:
+            self._steering_confirmed = True
+        return raw
 
     def update_context(self, context: ControlLoopContext) -> None:
         """Poll SDL2 and write steering angle, pedals and buttons into the context."""
@@ -112,7 +130,7 @@ class SDL2Wheel(BaseWheel):
             self._pedals_wrapper.poll()
 
         # 2. Steering (angle + timing + derivatives).
-        raw_steering = self.wrapper.read_axis(HardwareConfig.STEERING_AXIS)
+        raw_steering = self._read_steering_raw()
         self._steering.process(raw_steering, context)
 
         # 3. Pedals (unipolar: 0.0 to 1.0).
