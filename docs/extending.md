@@ -323,7 +323,7 @@ Tests: `tests/application/test_cluster_snapshot.py`, `tests/application/test_clu
 A new state affects almost every component. First check whether an existing state with another algorithm solves the problem. The states and transitions are described in [`state_machine.md`](state_machine.md).
 
 1. Add the member to `SystemState` in `core/enums.py`.
-2. Decide whether it belongs to `AUTO_STATES`, `MANUAL_STATES` or neither. The group selects the strategy, triggers its reset, and decides which transitions blend the steering angle. A state in neither group sends zero force.
+2. Decide whether it belongs to `AUTO_STATES`, `MANUAL_STATES` or neither. The group selects the strategy, triggers its reset, and decides which transitions blend the steering angle. The pedals reach the simulator only in `MANUAL_STATES`. A state in neither group sends zero force, hides the warning triangle of the cluster display, and its change to `INIT` or `IDLE` does not close the run directory.
 3. Add the transitions to `StateMachine` in `domain/orchestration/state_machine.py`. `_update_impl()` calls the handlers in priority order, and the first one that acts ends the evaluation for this cycle.
 4. Go through the table below. These places name single states instead of using the two groups, so a new state is left out without a message.
 5. Add tests to `tests/domain/test_state_machine.py` and `tests/domain/test_steering_orchestrator.py`, and update [`state_machine.md`](state_machine.md).
@@ -332,18 +332,18 @@ A new state affects almost every component. First check whether an existing stat
 |---|---|---|
 | `domain/algorithms/takeover_detection/threshold_takeover_model.py` | `evaluate()`: `AUTOMATED_DRIVING`, `RE_ENGAGING` | **No takeover detection** |
 | `infrastructure/safety/watchdog.py` | `is_auto` in `monitor()`: `AUTOMATED_DRIVING`, `RE_ENGAGING` | **No check** for a stale simulator, a stalled wheel, the torque direction and a runaway wheel |
-| `domain/orchestration/pedal_router.py` | Pedals: `MANUAL_DRIVING`, `DRIVER_OVERRIDE`; soft throttle: `AUTOMATED_DRIVING` | Pedals do not reach the simulator |
+| `domain/orchestration/pedal_router.py` | Soft throttle only in `AUTOMATED_DRIVING` | The soft throttle does not reach the simulator |
 | `domain/orchestration/steering_orchestrator.py` | `_get_raw_strategy_command()`: special case for `RE_ENGAGING` | Default behavior of the state group |
 | `domain/orchestration/gear_shift_controller.py` | Accepts a shift only in `MANUAL_DRIVING` | Gear buttons do nothing |
 | `domain/orchestration/re_engage_setpoint_trajectory.py` | Ramp from a manual state to `RE_ENGAGING` | No ramp |
 | `domain/orchestration/takeover_vibration_cue.py` | `AUTOMATED_DRIVING` to `DRIVER_OVERRIDE` | No vibration |
 | `domain/orchestration/steering_fault_injector.py` | Faults only in `AUTOMATED_DRIVING`; reset in `INIT`, `IDLE` | An active fault ends |
 | `application/control_loop.py` | `_is_active_system_state()`: all except `INIT`, `IDLE` | The state is logged; exclude it here if it is an idle state |
-| `application/run_segmenter.py` | `_RECORDED_STATES` | A change from this state to `INIT` or `IDLE` does not close the run directory |
+| `application/run_segmenter.py` | `_INACTIVE_STATES`: `INIT`, `IDLE` | A change to this state does not close the run directory; add it here if it is an idle state |
 | `infrastructure/hardware/seat_relay_controller.py` | `INIT`, `IDLE` re-arm the seat pulse, `FAULT` aborts it | A running pulse continues |
 | `infrastructure/telemetry/event_logger.py`, `infrastructure/telemetry/data_logger.py` | Start of `RE_ENGAGING`; rejections in `MANUAL_DRIVING` | Only the general `state_change` event |
 | `application/console_display.py` | Text for `RE_ENGAGING`, `FAULT` | Default text |
-| `application/cluster_snapshot.py`, `cluster_ui/index.html` | Lanes, lead vehicle, gear, pedal gauge, autopilot status, warning triangle | The display shows the state as not automated |
+| `application/cluster_snapshot.py`, `cluster_ui/index.html` | Lanes, lead vehicle, gear, autopilot status | The display shows the state as not automated |
 | `tools/plots/_state_colors.py`, `tools/_data_helpers.py` | Colors; inactive states | Grey fallback color, no legend entry |
 | `tools/analysis/compute_kpis.py`, `tools/plots/plot_run.py` and other plotters | State names as plain strings | Samples are missing in KPIs and plots |
 

@@ -15,7 +15,7 @@ import time
 from dataclasses import asdict, dataclass
 
 from core.context import ControlLoopContext
-from core.enums import SystemState, TakeoverReason
+from core.enums import AUTO_STATES, MANUAL_STATES, SystemState, TakeoverReason
 from domain.orchestration.gear_shift_controller import GearShiftController
 
 METERS_PER_SEC_TO_KM_PER_HOUR = 3.6
@@ -227,12 +227,9 @@ class ClusterSnapshotBuilder:
         system_state: SystemState,
     ) -> bool:
         """Advance the warning-triangle latch and return its current output."""
-        if system_state in (
-            SystemState.INIT,
-            SystemState.IDLE,
-            SystemState.FAULT,
-        ):
-            # Treat boundary states as a full reset so an active fault can re-trigger after leaving.
+        if system_state not in AUTO_STATES | MANUAL_STATES:
+            # Treat boundary states (INIT, IDLE, FAULT) as a full reset so an active fault can
+            # re-trigger after leaving.
             self._clear_warning_triangle(warning_active=False)
             return False
 
@@ -393,7 +390,7 @@ class ClusterSnapshotBuilder:
     def _derive_pedal_meter(context: ControlLoopContext) -> tuple[int, int, int]:
         state = context.flags.system_state
 
-        if state in (SystemState.MANUAL_DRIVING, SystemState.DRIVER_OVERRIDE):
+        if state in MANUAL_STATES:
             accelerator = ClusterSnapshotBuilder._normalised_to_pct(context.pedals.accelerator)
             brake = ClusterSnapshotBuilder._normalised_to_pct(context.pedals.brake)
         else:

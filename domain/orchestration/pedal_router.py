@@ -1,7 +1,7 @@
 """Route driver pedal values and the soft-accel mix into a ControlCommand."""
 
 from core.context import ControlLoopContext
-from core.enums import SystemState, TakeoverLevel
+from core.enums import MANUAL_STATES, SystemState, TakeoverLevel
 from core.results import ControlCommand
 
 
@@ -51,7 +51,7 @@ class PedalRouter:
         command: ControlCommand,
         context: ControlLoopContext,
     ) -> ControlCommand:
-        if state in (SystemState.MANUAL_DRIVING, SystemState.DRIVER_OVERRIDE):
+        if state in MANUAL_STATES:
             command.sim_accel_cmd = context.pedals.accelerator if self._manual_write_accel else None
             command.sim_brake_cmd = context.pedals.brake if self._manual_write_brake else None
         else:
