@@ -32,10 +32,11 @@ written by `infrastructure/telemetry/data_logger.py`. KPI formulas are in
   0 when CarMaker does not deliver them. The mock simulator only provides target
   angle and velocity, speed, distance, selector and status; its other signals
   are constant 0 or empty.
-- **Values are rounded.** Torques and `dbg_*` values have one decimal, angles,
-  angular speeds, accelerations and pedals two, most other values three, `time`
-  and `dt` four. This limits what you can compute from differences between
-  neighbouring rows.
+- **Values are rounded.** Torques have one decimal, angles, angular speeds,
+  accelerations and pedals two, most other values three, `time`, `dt` and
+  `dbg_*` values four. This limits what you can compute from differences between
+  neighbouring rows. In recordings with `telemetry_schema_version` 4 or lower,
+  `dbg_*` values have only one decimal.
 
 Load both files with pandas (not a dependency of this project):
 
@@ -169,7 +170,7 @@ one of its rows. A run without automated driving, for example, has no
 
 | Prefix | Written by | Empty when | Decimals |
 |---|---|---|---|
-| `dbg_` | Active steering algorithm, fault injector, gear-shift controller | See below | 1 |
+| `dbg_` | Active steering algorithm, fault injector, gear-shift controller | See below | 4 |
 | `ffbq_` | Force-feedback output, SDL2 wheel only | Column is missing with the mock wheel | integers |
 | `wd_` | Safety watchdog | Never | integers |
 | `blend_` | Steering blender | Never | 3 |
