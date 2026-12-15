@@ -1,192 +1,237 @@
-# Cluster UI Usage
+# Cluster UI
 
-This folder contains the browser-based instrument cluster (`index.html`) and PNG assets.
-The current layout is a classic automatic/EV-style cluster with a left
-analog speedometer, a small centre driving scene, and a right signed pedal
-meter for acceleration versus braking.
+A browser page that shows the instrument cluster of the simulated vehicle: a
+speedometer, a small driving scene with a takeover warning, and a meter for
+accelerator and brake. The page runs on the same PC as the app or on a Raspberry
+Pi.
 
-The live data path is:
+The app sends its state as JSON over a WebSocket (`ws://<host>:<port>`, default
+port 8765). The page only displays it and sends nothing back.
 
-- Python app (`ClusterServer`) sends snapshots over **WebSocket** (`ws://<host>:<port>`, default port `8765`)
-- Browser UI (`cluster_ui/index.html`) receives and renders them
+| File | Purpose |
+|---|---|
+| `index.html` | Standard layout: speed on the left, accelerator/brake on the right |
+| `index_mirrored.html` | Same page with the two gauges swapped ([screenshot](index_mirrored_screenshot.png)) |
+| `setup_pi.py` | Starts the display on a Raspberry Pi |
+| `*.png` | Images; the page uses `autopilot_wheel.png`, `ego.png` and `traffic_rear.png` |
 
-The UI supports URL overrides:
+The two HTML files are separate copies. Make every change in both.
 
-- `?host=<ip-or-hostname>`
-- `?port=<port>`
-- `?lang=en|de` for the steering-warning text; without it, German browser locales
-  use German and all other locales use English.
+URL parameters of the page:
 
-Example:
+| Parameter | Default | Meaning |
+|---|---|---|
+| `host` | Host that served the page, or `localhost` if opened as a file | Computer that runs the app |
+| `port` | `8765` | WebSocket port, equal to `display.cluster_port` in the profile |
+| `lang` | Browser language | Language of the warning text: `de` for German, anything else for English |
 
-- `http://<some-host>/index.html?host=192.168.1.10&port=8765`
-
----
-
-## Layout variants
-
-Two HTML files are provided. Both connect to the same WebSocket server and
-render identical data — only the left/right positions of the two gauges differ.
-
-| File | Layout |
-| --- | --- |
-| `index.html` | **Standard** — speed gauge on the left, power/pedal gauge on the right |
-| `index_mirrored.html` | **Mirrored** — power/pedal gauge on the left, speed gauge on the right |
-
-To open the mirrored layout directly in a browser:
-
-```
-http://<host>/index_mirrored.html?host=<WINDOWS_IP>&port=8765
-```
-
-To use the mirrored layout with `setup_pi.py`:
-
-```bash
-python3 cluster_ui/setup_pi.py --win-ip 192.168.1.10 --layout mirrored
-```
-
----
-
-## Demo mode without simulator
-
-To work on the UI without CarMaker or a wheel, start the synthetic data feed
-and open `cluster_ui/index.html` in a browser:
+## Demo without simulator or wheel
 
 ```bash
 python tools/dev_scripts/cluster_demo.py
 ```
 
-It serves changing speed, pedal, indicator, and steering-target values on
-`ws://127.0.0.1:8765`. `index_mirrored_screenshot.png` shows the mirrored
-layout for reference.
+Then open `cluster_ui/index.html` in a browser. The demo sends changing speed,
+pedal, indicator and lead-vehicle values on `ws://127.0.0.1:8765`. Stop it with
+Ctrl+C before you start the app, because both use the same port.
 
----
+## Option A: display on the same PC
 
-## Option A: Run and view on one Windows machine
+1. Enable the cluster in your profile. `"BOTH"` keeps the console output,
+   `"CLUSTER"` replaces it:
 
-Use this when Python and the browser are on the same PC.
-
-1. Enable cluster output in your profile JSON:
    ```json
-   {"display": {"mode": "CLUSTER", "cluster_host": "127.0.0.1", "cluster_port": 8765}}
+   {"display": {"mode": "BOTH"}}
    ```
-   (`"mode": "BOTH"` keeps the console output as well; `127.0.0.1` is the
-   default for browser and app on the same machine.)
-2. Start the app:
-   - `python main.py --profile my_profile.json`
-3. Open `cluster_ui/index.html` in a browser.
-   - If you open it via an HTTP server on the same machine, no URL override is needed.
-   - If needed, force host/port with: `?host=127.0.0.1&port=8765`
 
----
+2. Start the app: `python main.py --profile my_profile.json`
+3. Open `cluster_ui/index.html` in a browser (a double-click is enough).
 
-## Option B: Python script on Windows, cluster screen on Raspberry Pi
+The server listens on `127.0.0.1` by default, so only this PC can connect.
 
-Use this when Windows runs the control loop and the Raspberry Pi is only the display device.
+## Option B: display on a Raspberry Pi
 
-### 1) Network and transport
+The Windows PC runs the app, the Pi only runs the browser. Both must be in the
+same network.
 
-- Windows and Raspberry Pi must be on the **same IP network** (or otherwise routable).
-- Data is transmitted from Windows to Pi via **WebSocket over TCP** on port `8765`.
-- Open/allow Windows firewall inbound for TCP `8765` (private LAN).
+> **The WebSocket has no authentication and no encryption.** Anyone who can reach
+> the port can read the data. Use this option only in a trusted, isolated network.
 
-### 2) Windows setup (data sender)
+### 1) Windows PC
 
-#### Manual
+1. Make the server reachable from the network. With the default `127.0.0.1` the
+   Pi cannot connect:
 
-1. Enable cluster output in your profile JSON:
    ```json
-   {"display": {"mode": "CLUSTER", "cluster_host": "0.0.0.0", "cluster_port": 8765}}
+   {"display": {"mode": "BOTH", "cluster_host": "0.0.0.0", "cluster_port": 8765}}
    ```
-   (`0.0.0.0` explicitly opts in to listening on all interfaces.)
-2. Start the app:
-   - `python main.py --profile my_profile.json`
-3. Note the Windows LAN IP (example: `192.168.1.10`).
 
-### 3) Raspberry Pi setup (display client)
+   `0.0.0.0` listens on all network interfaces. You can also enter the IP address
+   of one interface.
+2. Allow inbound TCP connections on port 8765 in the Windows firewall, only for
+   the private network.
+3. Find the IP address of the PC with `ipconfig`. The examples below use
+   `192.168.1.10`.
+4. Start the app: `python main.py --profile my_profile.json`
 
-#### Automated (recommended)
+### 2) Raspberry Pi
 
-Copy or clone this repository on the Pi, then run:
+The Pi needs Python 3, Chromium and a copy of the `cluster_ui/` folder. The
+script installs nothing and does not change the network settings. Run it in a
+terminal on the desktop of the Pi, because it opens a browser window:
 
 ```bash
-python3 cluster_ui/setup_pi.py
+python3 cluster_ui/setup_pi.py --win-ip 192.168.1.10
 ```
 
-This avoids any execute-bit issues on the Pi because the helper is launched
-directly with Python. The helper will:
-1. Stop a previous `cluster_ui` HTTP server on the selected port, if one exists.
-2. Start a local HTTP server on port `8080` (background by default).
-3. Open Chromium in kiosk mode pointing at the Windows WebSocket server.
+Always pass `--win-ip`. Without it, the script uses `192.168.1.10`, which may not
+be your PC. The script
 
-Before running it, make sure the Pi network configuration is already in place
-and that `python3`, Chromium, and optional `unclutter` are installed. The
-helper does not edit static IP settings or install system packages.
+1. stops an earlier `cluster_ui` web server on the same port (only if `lsof` is
+   installed),
+2. starts a web server in the background on `127.0.0.1:8080`
+   (log: `/tmp/cluster_http_server.log`),
+3. opens Chromium in full-screen kiosk mode, and hides the mouse pointer if
+   `unclutter` is installed.
 
-Run `python3 cluster_ui/setup_pi.py --help` for all available options.
+| Option | Default | Meaning |
+|---|---|---|
+| `--win-ip` | `192.168.1.10` | IP address or host name of the Windows PC |
+| `--ws-port` | `8765` | WebSocket port of the app |
+| `--http-port` | `8080` | Port of the web server on the Pi |
+| `--layout` | `standard` | `standard` or `mirrored` |
+| `--no-open` | off | Start only the web server and print the URL |
 
-By default, `setup_pi.py` uses `--win-ip 192.168.1.10`.
+The script does not set up an automatic start; run it again after a reboot.
 
-If you only need the local server and want to open the browser yourself:
+To start the display without the script, run `python3 -m http.server 8080` in the
+`cluster_ui/` folder and open
+`http://127.0.0.1:8080/index.html?host=192.168.1.10&port=8765` on the Pi.
 
-```bash
-python3 cluster_ui/setup_pi.py --win-ip 192.168.1.10 --no-open
-```
+## If the display shows no live data
 
-#### Manual
+How to recognise a page without connection: speed 0, status text `init`, no
+speed-limit sign, and one vehicle ahead that does not move. This vehicle is a
+placeholder, not simulator data.
 
-1. Copy or clone this repository on the Pi (at least the `cluster_ui/` folder is required).
-2. Serve `cluster_ui/` via a local HTTP server on the Pi:
-   - `cd cluster_ui`
-   - `python3 -m http.server 8080`
-3. Open on the Pi browser:
-   - `http://127.0.0.1:8080/index.html?host=<WINDOWS_IP>&port=8765`
-   - Example: `http://127.0.0.1:8080/index.html?host=192.168.1.10&port=8765`
+Check in this order:
 
-The `host` query parameter tells the Pi browser where to open the WebSocket connection (Windows machine).
+1. Is the app running, with `display.mode` set to `CLUSTER` or `BOTH`?
+2. Does the app print `Cluster WebSocket server failed to start`? Then another
+   program, for example the demo, probably uses the port. The app continues
+   without the display. There is no message when the server starts successfully.
+3. Raspberry Pi only: is `display.cluster_host` set to `0.0.0.0`?
+4. Are `host` and `port` in the page URL correct?
+5. Can the display computer reach the port? This matters more than `ping`, which a
+   firewall can block or allow independently of the port:
 
----
+   ```bash
+   nc -zv 192.168.1.10 8765                          # Raspberry Pi
+   ```
 
-## Quick connectivity check
+   ```powershell
+   Test-NetConnection 192.168.1.10 -Port 8765        # Windows
+   ```
 
-If the UI stays static and does not receive live updates:
+6. Does the browser console (F12) show `cluster websocket error` or
+   `cluster websocket closed`? Then the page is trying to connect without success.
 
-- Verify Windows app is running with `display_mode=CLUSTER` or `BOTH`
-- Verify Windows firewall allows TCP `8765`
-- Verify Pi can ping Windows IP
-- Verify URL has correct `?host=<WINDOWS_IP>&port=8765`
+## Timing and loss of connection
 
----
+- The app sends a snapshot at most every 0.2 s, so about 5 per second. The page
+  smooths the gauges between snapshots. The display is not suited for measuring
+  reaction times; use the telemetry for that.
+- If no new snapshot is available, the server repeats the last one about every
+  2 s.
+- If the page receives nothing for more than 6 s, it closes the connection. After
+  any loss of connection it shows the default view described above and tries to
+  reconnect every 1 to 2 s. You do not need to reload the page.
+- A browser that does not accept data within 1 s is disconnected, so that it does
+  not delay other displays.
+- When the app ends, it sends a snapshot with default values.
 
-## Cluster signal status
+## Takeover warning
 
-The cluster payload keeps stable field names while replacing mocked values incrementally.
+With `fault_injection.steering.warning_triangle_enabled` set to `true` (default
+`false`), an injected steering fault shows a red triangle and the text
+"Take over steering!" over the dimmed driving scene.
 
-| UI value | Source status | Notes |
-| --- | --- | --- |
-| Vehicle speed | Real | `Car.v`, converted to km/h. |
-| Automation state | Real | `ControlLoopContext.flags.system_state`. |
-| Safety reason | Real | `ControlLoopContext.flags.safety_reason`; shown in the status pill when not `NONE`. |
-| Takeover level | Real | `ControlLoopContext.flags.takeover_level`; shown in the status pill when not `NONE`. |
-| Re-engage progress | Real | `ControlLoopContext.flags.re_engage_progress`; shown during `RE_ENGAGING`. |
-| Gear | CarMaker-derived with fallback | `VC.SelectorCtrl`: `-9=P`, `-1=R`, `0=N`, `1=D`; fallback is `P` when unavailable/unknown. |
-| Indicator | CarMaker-derived with fallback | `VC.Lights.IndL` and `VC.Lights.IndR`; values `1` and `2` are active. |
-| Neighbour lane availability | CarMaker-derived, gated by automation state | Ego lane is always rendered. Neighbour lanes require `AUTOMATED_DRIVING`, lane type `0`, and width `>= 2 m`. |
-| Speed limit | CarMaker-derived with fallback | `DM.SpeedLimit`, converted from m/s to km/h; fallback buckets from current speed when unavailable/invalid. |
-| SoC and range | Mock | Slowly drifting UI-only values. |
-| Pedal meter | Derived | Uses the strongest available normalised accelerator/brake inputs from driver pedals and simulator/autopilot channels, clamped to percent. Positive values show acceleration; negative values show braking. |
-| Lead vehicle distances | CarMaker-derived with fallback | Per-lane `lead_left_distance_m`, `lead_center_distance_m`, and `lead_right_distance_m` from `Sensor.ObjByLane.Vhcl.VehSensor_0.Lanes{L,C,R}.0.ObjF.0.sMax`; unavailable/invalid channels fall back to no object. |
-| Lane offset | Compatibility field | Fixed at zero so the scene does not drift laterally. |
-| Steering wheel angle | Proxy | Derived from simulator target steering angle for smooth wheel rotation during `AUTOMATED_DRIVING`. |
-| Steering fault active | Real | `True` when the fault-injection steering fault is currently triggered. |
-| Steering fault driver override | Real | `True` when a takeover was caused by fault-injection. |
-| Ambient temperature | Mock | Static UI-only value. |
+- **Start:** `warn_delay_s` (default 0 s) after the fault is triggered. The delay
+  continues during a takeover, so the warning can appear after the driver has
+  already taken over.
+- **End:** after `warning_triangle_max_duration_s` (default 5 s), or at once when
+  the state becomes `INIT`, `IDLE` or `FAULT`.
+- **A driver takeover does not end the warning.**
+- It is shown once per fault. A duration of 0 disables it.
 
-### Warning triangle overlay
+Both time settings are also in `fault_injection.steering`. The fault injection
+itself is described in
+[`config/run_profile/README.md`](../config/run_profile/README.md).
 
-When the profile's `fault_injection.steering.warning_triangle_enabled` is `true`
-and the steering fault triggers at runtime, the centre scene canvas is replaced
-by a large warning triangle. The triangle is shown for at most
-`warning_triangle_max_duration_s` (default 5 s) or until a driver override
-caused by the fault is detected, whichever comes first. Afterwards the normal
-scene canvas is restored automatically.
+## Payload
+
+Each message is one JSON object with the 33 fields of `ClusterSnapshot` in
+[`application/cluster_snapshot.py`](../application/cluster_snapshot.py).
+"Shown" states whether the two HTML pages use the field. Most values come from
+CarMaker; with the mock simulator some of them use the fallback.
+
+### Driving data
+
+| Field | Type, unit | Source and conditions | Shown |
+|---|---|---|---|
+| `speed_kmh` | float, km/h | Simulator speed, never below 0 | yes, up to 240 |
+| `speed_limit_kmh` | int, km/h | `DM.SpeedLimit`. Fallback: 50, 80, 100 or 130, chosen from the current speed | yes |
+| `gear` | `P`, `R`, `N`, `D` | `VC.SelectorCtrl` (-9, -1, 0, 1). Fallback: `P`. `N` is sent as `D` in `AUTOMATED_DRIVING` | yes |
+| `indicator` | `left`, `right`, `hazard`, `none` | `VC.Lights.IndL` and `VC.Lights.IndR`; 1 and 2 mean on. Fallback: `none` | yes |
+| `accelerator_pct`, `brake_pct` | int, 0 to 100 % | In `MANUAL_DRIVING` and `DRIVER_OVERRIDE`: driver pedals. In all other states: the largest of driver pedal and simulator values | yes |
+| `pedal_balance_pct` | int, -100 to 100 % | `accelerator_pct`, or `-brake_pct` if the brake value is larger | only if the two fields above are missing |
+| `steering_target_deg` | float, deg | Steering angle requested by the simulator, positive to the left, limited to +/-540 | no |
+| `is_sim_active` | bool | Simulator data is valid and current | no |
+
+### Surroundings
+
+| Field | Type, unit | Source and conditions | Shown |
+|---|---|---|---|
+| `lead_center_distance_m` | float or null, m | Nearest vehicle ahead in the own lane. Null if missing or at least 100 m away | yes, if more than 1 m |
+| `lead_left_distance_m`, `lead_right_distance_m` | float or null, m | Same for the neighbouring lanes, but null outside `AUTOMATED_DRIVING` | yes, if more than 1 m and the lane is available |
+| `neighbour_lane_left`, `neighbour_lane_right` | bool | True only in `AUTOMATED_DRIVING`, if the lane has type 0 and is at least 2 m wide | yes |
+| `lane_offset_m` | float, m | Always 0 | no |
+
+The distances come from `Sensor.ObjByLane.Vhcl.VehSensor_1` in CarMaker. All
+channel names are in `config/carmaker_config.py`.
+
+### System state
+
+| Field | Type, unit | Source and conditions | Shown |
+|---|---|---|---|
+| `auto_state` | string | [System state](../docs/state_machine.md), for example `MANUAL_DRIVING` | yes, as status text; `AUTOMATED_DRIVING` is shown as "Autopilot" |
+| `takeover_level` | `NONE`, `SOFT_ACCEL`, `HARD` | Result of the takeover detection | no |
+| `re_engage_progress` | float, 0 to 1 | Progress of a re-engage | no |
+| `safety_reason` | string | Reason for a watchdog fault, otherwise `NONE`. An emergency stop alone also gives `NONE` | no |
+
+Safety reason, takeover level and re-engage progress do not appear on the
+display. Use the console output (`"mode": "BOTH"`) to see them live.
+
+### Steering-fault warning
+
+| Field | Type, unit | Source and conditions | Shown |
+|---|---|---|---|
+| `warning_triangle_active` | bool | See [Takeover warning](#takeover-warning) | yes |
+| `warning_triangle_max_duration_s` | float, s | Value from the profile | no |
+| `steering_fault_active` | bool | Steering fault is active. Always false if the warning triangle is disabled or its duration is 0 | no |
+| `steering_fault_driver_override` | bool | The injected fault itself triggered the takeover (mode `DRIVER_OVERRIDE`) in this cycle. Always false if the warning triangle is disabled | no |
+
+### Placeholder values and metadata
+
+| Field | Type, unit | Source and conditions | Shown |
+|---|---|---|---|
+| `soc_pct` | int, % | Invented battery level: starts at 62 and falls slowly while driving | yes |
+| `range_km` | int, km | Invented: battery level times 5 km | yes |
+| `ambient_temp_c` | int, degrees Celsius | Fixed at 12 | yes |
+| `clock_hhmm` | string, `HH:MM` | Local time of the PC that runs the app | yes |
+| `timestamp_ms` | int, ms | Unix time at which the snapshot was built | no |
+| `gear_source`, `indicator_source`, `speed_limit_source`, `lead_distance_source` | `carmaker` or `fallback` | Whether the value came from the simulator | no |
+| `lane_availability_source` | `carmaker`, `fallback` or `hidden` | Same; `hidden` outside `AUTOMATED_DRIVING` | no |
+
+To add or change a field, follow the section on display and cluster changes in
+[`docs/extending.md`](../docs/extending.md).
