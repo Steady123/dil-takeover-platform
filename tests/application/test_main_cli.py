@@ -61,6 +61,48 @@ def test_packaged_console_script_can_import_main_module() -> None:
     assert "main" in config["tool"]["setuptools"]["py-modules"]
 
 
+def test_no_wheel_centering_flag_disables_centering(monkeypatch) -> None:
+    captured = {}
+
+    def fake_build(profile, **kwargs):
+        captured["profile"] = profile
+        return SimpleNamespace()
+
+    class FakeControlLoop:
+        def __init__(self, components):
+            self.components = components
+
+        def run(self):
+            return True
+
+    monkeypatch.setattr(main_module, "build_app", fake_build)
+    monkeypatch.setattr(main_module, "ControlLoop", FakeControlLoop)
+
+    assert main_module.main(["--no-wheel-centering"]) == 0
+    assert captured["profile"].startup_centering.enabled is False
+
+
+def test_centering_stays_enabled_without_flag(monkeypatch) -> None:
+    captured = {}
+
+    def fake_build(profile, **kwargs):
+        captured["profile"] = profile
+        return SimpleNamespace()
+
+    class FakeControlLoop:
+        def __init__(self, components):
+            self.components = components
+
+        def run(self):
+            return True
+
+    monkeypatch.setattr(main_module, "build_app", fake_build)
+    monkeypatch.setattr(main_module, "ControlLoop", FakeControlLoop)
+
+    assert main_module.main([]) == 0
+    assert captured["profile"].startup_centering.enabled is True
+
+
 @pytest.mark.parametrize(("started", "expected"), [(True, 0), (False, 1)])
 def test_main_exit_code_reports_start_failure(monkeypatch, started: bool, expected: int) -> None:
     """Scripts must be able to notice that hardware or simulator did not start."""

@@ -94,6 +94,29 @@ SDL2 force units are the integer range of the force-feedback interface, at most 
 
 ---
 
+## Startup centering
+
+Before the simulation starts, `application/startup_centering.py` turns the wheel slowly
+to the centre. At this time neither the state machine nor the watchdog is running, so the
+routine has its own protection. The parameters are in `hardware.startup_centering`, see
+[`config/run_profile/README.md`](../config/run_profile/README.md#hardwarestartup_centering).
+
+| Situation | Reaction | Start continues |
+|---|---|---|
+| Any time | Force limited to `max_torque` (4000, about 12 % of full scale), target speed limited to `max_rate_deg_s` (10 deg/s) | - |
+| Wheel is held or blocked for `max_tracking_error_s` (2 s) | Force 0 | yes |
+| Wheel does not settle within `settle_timeout_s` (5 s) after the movement | Force 0 | yes |
+| Emergency-stop button | Force 0 at once | no |
+| Ctrl+C or a hardware error | Force 0 at once | no |
+| The SDL2 steering axis has only reported 0 so far, so the real angle is unknown | Wheel is not moved | yes |
+| CarMaker is started outside the platform, so the simulation may already be running | Wheel is not moved | yes |
+
+A hand that holds the wheel is pushed with at most `max_torque` until the platform gives
+up. If the wheel is not centred afterwards, the
+[start ramp](state_machine.md#start-of-automated-driving) still moves it smoothly.
+
+---
+
 ## Takeover before watchdog
 
 Once the detector's startup grace is over, the default values give this order for a
@@ -186,7 +209,8 @@ when you design an experiment or interpret its data.
 
 `validate_profile()` in `application/profile_validation.py` runs in
 `app_builder.build()`. Invalid values for the hardware setup, the CarMaker start delay,
-the fault injection and the audio cues raise a `ValueError` and stop the start. The
+the fault injection, the startup centering, the start ramp and the audio cues raise a
+`ValueError` and stop the start. The
 safety checks below only issue a `UserWarning`; the session still starts.
 
 | Check | Warns when | Risk |
@@ -240,7 +264,8 @@ The profile group `fault_injection.steering` injects a deliberate fault for
 experiments. It is disabled by default. Use it only in supervised experiments.
 
 The fault starts in `AUTOMATED_DRIVING` when `sim.distance_from_start_m` exceeds
-`trigger_distance_m`. It ends when `AUTOMATED_DRIVING` is left. With
+`trigger_distance_m`. In the mode `ANGLE_OFFSET` it waits for the end of a running start
+or re-engage ramp. It ends when `AUTOMATED_DRIVING` is left. With
 `once_per_run = true` (default) it does not start again until the next run segment
 (after `IDLE`).
 

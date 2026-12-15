@@ -43,7 +43,7 @@ Three similar names are easy to mix up (CarMaker adapter):
 |---|---|
 | `sim.target_angle_raw` | Steering angle as received from CarMaker, in deg |
 | `sim.target_angle` | The same value, low-pass filtered |
-| `sim.effective_target_angle` | What the PID follows: after target mode, re-engage ramp and fault injection |
+| `sim.effective_target_angle` | What the PID follows: after target mode, start or re-engage ramp and fault injection |
 
 The mock simulator fills only the last two.
 

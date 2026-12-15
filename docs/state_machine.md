@@ -108,6 +108,25 @@ This is the part that is easiest to misread, so it is shown as a timeline.
 `min_override_dwell_cycles` (20 in several of them) and `hard_enter_cycles`. Check the
 profile you use.
 
+### Start of automated driving
+
+When the simulation starts or continues after a pause, the wheel may be far from the
+target. On the change from `INIT` or `IDLE` to `AUTOMATED_DRIVING`, the PID is therefore
+reset and its target moves along an S-curve from the wheel angle to the simulator target.
+The ramp takes
+
+```text
+max(auto_entry_setpoint_min_ramp_time_s,
+    1.5 * abs(target - wheel angle) / auto_entry_setpoint_max_rate_deg_s)
+```
+
+With the defaults (1.0 s, 30 deg/s), a distance of 60 deg takes 3 s. The speed limit
+applies to the ramp; a moving simulator target adds its own speed. An `ANGLE_OFFSET` fault
+that is due during the ramp starts after it.
+
+The detector startup grace (1 s) runs at the same time: in the first second, steering or
+braking is not detected as a takeover.
+
 ### Takeover
 
 | Time | What happens |
@@ -148,9 +167,8 @@ target along an S-curve (`re_engage_setpoint_ramp_time_s`). The ramp starts with
 target is far away.
 
 So within about 1.5 s after the button press, a takeover by steering or braking is not
-possible. The toggle button works from 0.4 s on. The
-first second after the start of a simulation (`INIT` -> `AUTOMATED_DRIVING`) has the
-same startup grace. What this means for the watchdog is described in
+possible. The toggle button works from 0.4 s on.
+What this means for the watchdog is described in
 [`safety.md`](safety.md#known-limitations).
 
 ---
@@ -245,6 +263,7 @@ at the wheel, `SteeringBlender` on the steering angle sent to the simulator.
 | `AUTOMATED_DRIVING` -> `DRIVER_OVERRIDE` -> `MANUAL_DRIVING` (takeover, toggle button) | linear from the last output to the new strategy output over `torque_blend_time_s` | the blend below starts in `DRIVER_OVERRIDE`, but the change to `MANUAL_DRIVING` **cancels** it; the command then jumps to the wheel angle |
 | `RE_ENGAGING` -> `MANUAL_DRIVING` (abort) | same | linear from `sim.target_angle` to the wheel angle over `steering_auto_to_manual_blend_time_s`, or longer if the slew cap requires it |
 | `MANUAL_DRIVING` -> `RE_ENGAGING` | same | no blend by default (`steering_manual_to_re_engage_blend_time_s` is 0.0); the command follows the S-curve target, which starts at the wheel angle, and ends with the release check |
+| `INIT` or `IDLE` -> `AUTOMATED_DRIVING` | fades in over `torque_blend_time_s`; the PID target follows the [start ramp](#start-of-automated-driving) | none |
 | `RE_ENGAGING` -> `AUTOMATED_DRIVING` | same | command ends; the simulator's driver model steers the vehicle again |
 | Any driving state -> `IDLE` | fades to 0 over `torque_blend_time_s` | command ends in the same cycle |
 | Any -> `FAULT`, watchdog fault | **0 immediately**, in the cycle in which the fault is detected | command ends one cycle later |
@@ -277,7 +296,9 @@ JSON path: `transitions.blending` and `transitions.takeover_vibration`.
 | `auto_to_manual_max_slew_deg_s` | `BlendingConfig` | 60.0 deg/s | Slew cap for that blend; 0.0 disables the cap |
 | `steering_manual_to_re_engage_blend_time_s` | `BlendingConfig` | 0.0 s | Steering blend, manual -> `RE_ENGAGING` |
 | `re_engage_setpoint_ramp_time_s` | `BlendingConfig` | 1.2 s | S-curve of the PID target after a re-engage; 0.0 disables it |
-| `re_engage_setpoint_max_slew_deg_s` | `BlendingConfig` | 60.0 deg/s | Rate limit of the PID target during the S-curve; 0.0 disables the limit |
+| `re_engage_setpoint_max_slew_deg_s` | `BlendingConfig` | 60.0 deg/s | Rate limit of the PID target during both S-curves; 0.0 disables the limit |
+| `auto_entry_setpoint_max_rate_deg_s` | `BlendingConfig` | 30.0 deg/s | Speed of the S-curve at the start of automated driving; 0.0 disables it |
+| `auto_entry_setpoint_min_ramp_time_s` | `BlendingConfig` | 1.0 s | Shortest duration of that S-curve |
 | `steering_blend_time_s` | `BlendingConfig` | 0.0 s | No effect: the two direction-specific times always replace it |
 | `enabled` | `TakeoverVibrationConfig` | `True` | Vibration cue on `AUTOMATED_DRIVING` -> `DRIVER_OVERRIDE` |
 | `duration_ms` | `TakeoverVibrationConfig` | 700 ms | Length of the cue |

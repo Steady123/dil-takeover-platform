@@ -87,9 +87,13 @@ python main.py --profile my_profile.json
    for a first status. If none arrives, it logs an error and continues.
 4. It starts the wheel. **The wheel moves briefly left and right; keep your
    hands clear.** Then it connects the seat relay and the audio, if enabled.
-5. If `auto_start` is `true`, it waits `auto_start_delay_s` and sends
+5. If `auto_start` is `true`, it turns the wheel slowly to the centre, see
+   [`infrastructure/hardware/README.md`](../infrastructure/hardware/README.md#movement-at-startup).
+   Without `testrun_name` or with `auto_start: false` it skips this step, because the
+   simulation may already be running.
+6. If `auto_start` is `true`, it waits `auto_start_delay_s` and sends
    `StartSim`.
-6. The control loop starts. Until the simulation runs, the system stays in
+7. The control loop starts. Until the simulation runs, the system stays in
    `INIT` and applies no steering force. Then it changes to
    `AUTOMATED_DRIVING`, or to the state set in `orchestrator.post_init_state`.
 
@@ -110,8 +114,8 @@ only once per program start. End the program with Ctrl+C.
 | `Failed to start simulator: Failed to start simulation: ...` | CarMaker rejected `StartSim` | Start the TestRun by hand in CarMaker to see the problem |
 
 `Failed to build system` ends the program before the test movement of the wheel.
-`Failed to start simulator` comes after the wheel has been started; the program
-then shuts everything down.
+`Failed to start simulator` comes after the wheel has been started and centred; the
+program then shuts everything down.
 
 ## Troubleshooting
 

@@ -3,7 +3,9 @@
 import pytest
 
 from config.hardware_config import HardwareConfig
+from core.context import ControlLoopContext
 from infrastructure.hardware import sdl2_wheel
+from infrastructure.hardware.mock.mock_wheel import MockWheel
 
 pytestmark = pytest.mark.hardware_adapter
 
@@ -56,6 +58,9 @@ class _FakeSDL2Wrapper:
         _FakeSDL2Wrapper.calls.append((device_index, require_haptic, self))
 
     def poll(self):
+        pass
+
+    def set_constant_force(self, value: int) -> None:
         pass
 
     def read_axis(self, axis_index: int) -> int:
@@ -119,3 +124,44 @@ def test_pedal_startup_gate_waits_for_first_non_zero_axis(monkeypatch):
     _FakeSDL2Wrapper.axis_values[(pedals_wrapper.device_index, 0)] = 32767
 
     assert wheel._read_pedal(pedals_wrapper, wheel._accel_reader) == pytest.approx(1.0)
+
+
+def _steering_key() -> tuple[int, int]:
+    return (HardwareConfig.WHEEL_DEVICE_INDEX, HardwareConfig.STEERING_AXIS)
+
+
+def test_steering_reading_unconfirmed_while_axis_reads_zero(monkeypatch):
+    _configure_hardware(monkeypatch, pedals_device_index=0)
+    wheel = sdl2_wheel.SDL2Wheel()
+
+    wheel.update_context(ControlLoopContext())
+
+    assert wheel.steering_reading_confirmed is False
+
+
+def test_steering_reading_confirmed_after_non_zero_value(monkeypatch):
+    _configure_hardware(monkeypatch, pedals_device_index=0)
+    wheel = sdl2_wheel.SDL2Wheel()
+
+    _FakeSDL2Wrapper.axis_values[_steering_key()] = 1200
+    wheel.update_context(ControlLoopContext())
+    assert wheel.steering_reading_confirmed is True
+
+    _FakeSDL2Wrapper.axis_values[_steering_key()] = 0
+    wheel.update_context(ControlLoopContext())
+    assert wheel.steering_reading_confirmed is True
+
+
+def test_wake_up_read_confirms_steering(monkeypatch):
+    _configure_hardware(monkeypatch, pedals_device_index=0)
+    monkeypatch.setattr(sdl2_wheel.time, "sleep", lambda _s: None)
+    wheel = sdl2_wheel.SDL2Wheel()
+    _FakeSDL2Wrapper.axis_values[_steering_key()] = -800
+
+    wheel.wake_up_sensors()
+
+    assert wheel.steering_reading_confirmed is True
+
+
+def test_mock_wheel_reading_is_always_confirmed():
+    assert MockWheel().steering_reading_confirmed is True

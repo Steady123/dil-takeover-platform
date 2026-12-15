@@ -88,6 +88,8 @@ class SteeringOrchestrator:
         self._re_engage_trajectory = ReEngageSetpointTrajectory(
             ramp_time_s=blending.re_engage_setpoint_ramp_time_s,
             max_slew_deg_s=blending.re_engage_setpoint_max_slew_deg_s,
+            auto_entry_max_rate_deg_s=blending.auto_entry_setpoint_max_rate_deg_s,
+            auto_entry_min_ramp_time_s=blending.auto_entry_setpoint_min_ramp_time_s,
         )
         self._steering_fault_injector = SteeringFaultInjector(steering_fault_injection)
         self._takeover_vibration_cue = TakeoverVibrationCue(takeover_vibration)
@@ -174,7 +176,9 @@ class SteeringOrchestrator:
         context.sim.effective_target_velocity = _stashed_velocity
         self._re_engage_trajectory.apply(current_state, context)
 
-        self._steering_fault_injector.apply_after_state_machine(current_state, context)
+        self._steering_fault_injector.apply_after_state_machine(
+            current_state, context, hold_trigger=self._re_engage_trajectory.active,
+        )
         raw_command = self._select_command(current_state, context)
         context.strategy_debug.update(self._steering_fault_injector.debug)
         return self._finalise_command(current_state, raw_command, context)
@@ -206,16 +210,25 @@ class SteeringOrchestrator:
         return self._takeover_vibration_cue.apply(current_state, steering_blended, dt=context.dt)
 
     def _reset_strategies_on_transition(self, new_state: SystemState) -> None:
+        """Reset the strategy that becomes active when its state group is entered.
+
+        ``auto_control`` is reset on every transition from a non-AUTO state
+        into ``AUTO_STATES`` (MANUAL, INIT or IDLE, e.g. after a CarMaker
+        pause), ``steering_feel`` on every transition from a non-MANUAL state
+        into ``MANUAL_STATES``. Transitions inside a group
+        (``RE_ENGAGING -> AUTOMATED_DRIVING``,
+        ``DRIVER_OVERRIDE -> MANUAL_DRIVING``) keep the strategy state.
+        """
         prev_is_auto = self._prev_state in AUTO_STATES
         prev_is_manual = self._prev_state in MANUAL_STATES
         new_is_auto = new_state in AUTO_STATES
         new_is_manual = new_state in MANUAL_STATES
 
-        if prev_is_manual and new_is_auto:
+        if new_is_auto and not prev_is_auto:
             if self.auto_control:
                 self.auto_control.reset_state()
 
-        elif prev_is_auto and new_is_manual:
+        elif new_is_manual and not prev_is_manual:
             if self.steering_feel:
                 self.steering_feel.reset_state()
 

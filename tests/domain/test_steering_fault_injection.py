@@ -28,7 +28,11 @@ def _make_router(fault_config: SteeringFaultInjectionConfig) -> SteeringOrchestr
         takeover_strategy=None,
         auto_control_strategy=PidAngleController(cfg=PIDConfig()),
         steering_feel_strategy=None,
-        blending=BlendingConfig(steering_blend_time_s=0.0, re_engage_setpoint_ramp_time_s=0.0),
+        blending=BlendingConfig(
+            steering_blend_time_s=0.0,
+            re_engage_setpoint_ramp_time_s=0.0,
+            auto_entry_setpoint_max_rate_deg_s=0.0,  # legacy unshaped AUTO entry; this test is not about the entry ramp
+        ),
         steering_fault_injection=fault_config,
     )
 
@@ -116,6 +120,73 @@ def test_fault_holds_final_delta_after_ramp_without_velocity_step() -> None:
     assert context.sim.effective_target_velocity == pytest.approx(0.0)
     assert command.sim_steering_cmd == pytest.approx(30.0)
     assert context.strategy_debug["fault_steering_progress"] == pytest.approx(1.0)
+
+
+
+def _make_ramped_router(fault_config: SteeringFaultInjectionConfig) -> SteeringOrchestrator:
+    """Router with the default auto-entry setpoint ramp (30 deg/s, min 1.0 s)."""
+    return SteeringOrchestrator(
+        takeover_strategy=None,
+        auto_control_strategy=PidAngleController(cfg=PIDConfig()),
+        steering_feel_strategy=None,
+        blending=BlendingConfig(steering_blend_time_s=0.0, re_engage_setpoint_ramp_time_s=0.0),
+        steering_fault_injection=fault_config,
+    )
+
+
+def _cycle(router, context, *, wheel: float, target: float, distance: float, status: int = 1):
+    context.reset_flags()
+    context.dt = 0.01
+    context.sim.status = status
+    context.sim.is_active = True
+    context.sim.target_angle = target
+    context.sim.target_velocity = 0.0
+    context.sim.distance_from_start_m = distance
+    context.wheel.angle = wheel
+    return router.step(context)
+
+
+def _first_vehicle_command(commands) -> float:
+    return next(c.sim_steering_cmd for c in commands if c.sim_steering_cmd is not None)
+
+
+def test_angle_offset_waits_for_entry_ramp_and_anchors_on_live_target() -> None:
+    """A fault due on the first AUTO cycle starts after the entry ramp, at the live target."""
+    router = _make_ramped_router(
+        SteeringFaultInjectionConfig(
+            enabled=True, trigger_distance_m=0.0, target_delta_deg=5.0, ramp_time_s=1.0,
+        )
+    )
+    context = ControlLoopContext()
+
+    commands = []
+    ramp_active = []
+    for _ in range(400):
+        commands.append(_cycle(router, context, wheel=-30.0, target=20.0, distance=1.0))
+        ramp_active.append(router.re_engage_trajectory.active)
+
+    assert all(c.sim_steering_cmd is None for c, active in zip(commands, ramp_active) if active)
+    assert _first_vehicle_command(commands) == pytest.approx(20.0, abs=0.5)
+
+
+def test_angle_offset_after_pause_does_not_jump_vehicle_command() -> None:
+    """Resume after a pause past the trigger: the vehicle command continues at the live target."""
+    router = _make_ramped_router(
+        SteeringFaultInjectionConfig(
+            enabled=True, trigger_distance_m=10.0, target_delta_deg=5.0, ramp_time_s=1.0,
+        )
+    )
+    context = ControlLoopContext()
+    for _ in range(300):
+        _cycle(router, context, wheel=20.0, target=20.0, distance=50.0)
+    assert router.steering_fault_injector.is_faulting
+
+    _cycle(router, context, wheel=-60.0, target=20.0, distance=50.0, status=-8)  # CarMaker PAUSED
+    assert context.flags.system_state == SystemState.IDLE
+
+    commands = [_cycle(router, context, wheel=-60.0, target=20.0, distance=50.0) for _ in range(500)]
+
+    assert _first_vehicle_command(commands) == pytest.approx(20.0, abs=0.5)
 
 
 def test_fault_clamps_target_delta_to_safety_cap() -> None:

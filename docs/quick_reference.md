@@ -10,6 +10,7 @@ root as the working directory (see the [root README](../README.md#install)).
 | `python main.py` | Run with mock wheel and mock simulator |
 | `python main.py --profile my_profile.json` | Run with a profile |
 | `python main.py --profile my_profile.json --participant P01 --condition with_warning` | Also store two free-text labels in `run_metadata.json` |
+| `python main.py --no-wheel-centering` | Do not turn the wheel to the centre before the start |
 | `python main.py --dump-default-profile` | Print all profile fields with their defaults |
 
 Stop with **Ctrl+C**. Closing the window loses the data that is not yet written.

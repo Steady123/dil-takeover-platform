@@ -9,9 +9,12 @@ from domain.orchestration.steering_fault_injector import SteeringFaultInjector
 from domain.orchestration.steering_orchestrator import SteeringOrchestrator
 from domain.orchestration.steering_target_mapper import SteeringTargetMapper
 from domain.orchestration.torque_blender import TorqueBlender
+from domain.orchestration.wheel_centering import CenteringStatus, CenteringStep, WheelCentering
 
 __all__ = [
     "ButtonHandler",
+    "CenteringStatus",
+    "CenteringStep",
     "PedalRouter",
     "ReEngageSetpointTrajectory",
     "StateMachine",
@@ -20,4 +23,5 @@ __all__ = [
     "SteeringOrchestrator",
     "SteeringTargetMapper",
     "TorqueBlender",
+    "WheelCentering",
 ]

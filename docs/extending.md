@@ -63,7 +63,7 @@ New enum members and new fields inside an existing dataclass need no change in `
 
 | Dataclass or field | Path to the consumer |
 |---|---|
-| `PIDConfig`, `ScheduledSteeringFeelConfig`, `ReEngageConfig`, `StateDwellConfig`, `TakeoverVibrationConfig`, `WatchdogConfig`, `SteeringFaultInjectionConfig`, `AudioCuesConfig` | The component receives the whole object. Read the new field there |
+| `StartupCenteringConfig`, `PIDConfig`, `ScheduledSteeringFeelConfig`, `ReEngageConfig`, `StateDwellConfig`, `TakeoverVibrationConfig`, `WatchdogConfig`, `SteeringFaultInjectionConfig`, `AudioCuesConfig` | The component receives the whole object. Read the new field there |
 | `ThresholdDetectorConfig` | Unpacked with `asdict()`. `ThresholdTakeoverModel` needs a field with the same name, otherwise building fails with a `TypeError` |
 | `MockSimConfig`, `CarMakerAdapterConfig` | Field by field in `build_simulator()`. Add the argument there |
 | `BlendingConfig`, `ManualWriteConfig`, `OrchestratorConfig` | Field by field in `SteeringOrchestrator.__init__()`. Add the argument there |
@@ -80,7 +80,7 @@ Contract: `calculate(context) -> ControlCommand`, called once per cycle in `AUTO
 - Follow `context.sim.effective_target_angle`, not `target_angle`. Target mode, re-engage ramp and fault injection act on the effective target.
 - Only `ffb` is yours. The orchestrator and the pedal router overwrite `sim_steering_cmd`, `sim_accel_override`, `sim_accel_cmd` and `sim_brake_cmd` in every cycle, without a message.
 - `calculate()` runs only while `context.sim.is_active` is true. Otherwise the orchestrator sends zero force.
-- `reset_state()` is called when the state changes directly from a manual to an automated state. It is not called on a way through `IDLE` or `FAULT`, so the controller has to cope with old integrator or filter values there.
+- `reset_state()` is called whenever an automated state is entered from any other state, also from `INIT` and `IDLE`. It is not called between `RE_ENGAGING` and `AUTOMATED_DRIVING`.
 - `TorqueBlender` ramps `constant_force` after each state change (`blending.torque_blend_time_s`). Do not add a second ramp for state changes.
 - Put debug values into `context.strategy_debug`. Each key becomes a `dbg_<key>` column in `telemetry.csv`.
 
@@ -232,7 +232,7 @@ These gains were tried on the mock wheel only. Before you run a new controller o
 Contract: the same base class as in section 3, called once per cycle in `MANUAL_DRIVING` and `DRIVER_OVERRIDE`.
 
 - Only `ffb` is yours. The orchestrator sets `sim_steering_cmd` to the wheel angle, or to `None` when `manual_writes.manual_write_steering` is false. The pedal router sets the pedal commands.
-- `reset_state()` is called when the state changes directly from an automated to a manual state.
+- `reset_state()` is called whenever a manual state is entered from any other state, also from `INIT` and `IDLE`.
 - `TorqueBlender` does not forward `ffb.spring_deadband`, so setting it has no effect on the wheel.
 - `calculate()` also runs while the simulator data is stale. Handle old values in `context.sim` safely.
 
@@ -269,6 +269,7 @@ First check whether you need one. `SDL2Wheel` is a generic SDL2 adapter. For a r
 | `apply_command(command)` | Send `command.ffb` to the motor |
 | `shutdown()` | Switch off **all** forces and release the device |
 | `ffb_snapshot()` | Optional counters. Each key becomes an `ffbq_<key>` telemetry column |
+| `steering_reading_confirmed` | Optional property, default `True`. Return `False` while the driver may still report a placeholder angle. The startup centering does not move the wheel then |
 
 - Limit the force to `HardwareConfig.MAX_SAFE_TORQUE_COMMAND` and apply `INVERT_FFB_AXIS` yourself. `FFBManager` does both for the SDL2 wheel only, and the watchdog sees the command, not the output of your driver.
 - Check the sign first, with a small force: positive `constant_force` has to increase `wheel.angle`. With the wrong sign the controller pushes away from the target.
@@ -335,7 +336,7 @@ A new state affects almost every component. First check whether an existing stat
 | `domain/orchestration/pedal_router.py` | Pedals: `MANUAL_DRIVING`, `DRIVER_OVERRIDE`; soft throttle: `AUTOMATED_DRIVING` | Pedals do not reach the simulator |
 | `domain/orchestration/steering_orchestrator.py` | `_get_raw_strategy_command()`: special case for `RE_ENGAGING` | Default behavior of the state group |
 | `domain/orchestration/gear_shift_controller.py` | Accepts a shift only in `MANUAL_DRIVING` | Gear buttons do nothing |
-| `domain/orchestration/re_engage_setpoint_trajectory.py` | Ramp from a manual state to `RE_ENGAGING` | No ramp |
+| `domain/orchestration/re_engage_setpoint_trajectory.py` | Ramps from a manual state to `RE_ENGAGING` and from `INIT`, `IDLE` to `AUTOMATED_DRIVING` | No ramp |
 | `domain/orchestration/takeover_vibration_cue.py` | `AUTOMATED_DRIVING` to `DRIVER_OVERRIDE` | No vibration |
 | `domain/orchestration/steering_fault_injector.py` | Faults only in `AUTOMATED_DRIVING`; reset in `INIT`, `IDLE` | An active fault ends |
 | `application/control_loop.py` | `_is_active_system_state()`: all except `INIT`, `IDLE` | The state is logged; exclude it here if it is an idle state |

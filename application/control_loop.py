@@ -7,12 +7,14 @@ import logging
 from application.app_builder import SessionComponents
 from application.control_loop_runtime import ControlLoopRuntime, DisplaySink
 from application.run_segmenter import is_session_end_transition
-from config import SystemConfig
-from config.run_profile import RunProfile
+from application.startup_centering import run_startup_centering
+from config import HardwareConfig, SystemConfig
+from config.run_profile import RunProfile, SimulatorBackend
 from core.context import ControlLoopContext
 from core.enums import SystemState
 from core.results import ControlCommand
 from domain.orchestration.steering_orchestrator import SteeringOrchestrator
+from domain.orchestration.wheel_centering import CenteringStatus
 from infrastructure.audio.audio_cue_controller import AudioCueController
 from infrastructure.hardware.base_wheel import BaseWheel
 from infrastructure.hardware.seat_relay_controller import SeatRelayController
@@ -209,8 +211,9 @@ class ControlLoop:
         """Run the configured-frequency loop until interrupted.
 
         Returns:
-            ``False`` if a component failed to start or the seat relay failed
-            during the session, otherwise ``True``.
+            ``False`` if the session did not start (a component failed, or the
+            startup centering was aborted) or the seat relay failed during the
+            session, otherwise ``True``.
         """
         from infrastructure.hardware.seat_relay import SeatRelayError
 
@@ -248,6 +251,10 @@ class ControlLoop:
                 return False
 
         self._publish_initial_display_snapshot()
+
+        if not self._run_startup_centering():
+            return False
+
         try:
             self._simulator.start_simulation(
                 self._profile.carmaker_adapter.auto_start_delay_s
@@ -284,6 +291,68 @@ class ControlLoop:
             self.shutdown()
 
         return True
+
+    def _run_startup_centering(self) -> bool:
+        """Center the wheel before the simulation starts.
+
+        Returns:
+            ``False`` when startup must stop (emergency stop, Ctrl+C or a
+            hardware error during centering); ``shutdown()`` has then run.
+        """
+        if self._profile.startup_centering.enabled and not self._platform_starts_simulation():
+            msg = (
+                "[centering] skipped: the CarMaker simulation is started outside the "
+                "platform and may already be running; the auto-entry ramp still "
+                "softens the first AUTOMATED_DRIVING cycle"
+            )
+            print(msg)
+            logger.info(msg)
+            return True
+
+        try:
+            status = run_startup_centering(
+                self._wheel,
+                self._profile.startup_centering,
+                self._profile.pid,
+                action_map=HardwareConfig.ACTION_MAP,
+            )
+        except KeyboardInterrupt:
+            print("\n\nStartup centering interrupted by user. Safely spinning down...")
+            self.shutdown()
+            return False
+        except Exception as e:  # Broad: hardware I/O may raise any OS/driver error
+            logger.error("Startup centering failed: %s", e)
+            self.shutdown()
+            return False
+
+        if status is CenteringStatus.ABORTED_EMERGENCY_STOP:
+            logger.error(
+                "Startup centering aborted by the emergency-stop button; "
+                "the simulation is not started"
+            )
+            self.shutdown()
+            return False
+
+        if status in (CenteringStatus.ABORTED_BLOCKED, CenteringStatus.ABORTED_TIMEOUT):
+            msg = (
+                f"[centering] {status.value}: wheel not centred, continuing startup; "
+                "the auto-entry ramp still softens the first AUTOMATED_DRIVING cycle"
+            )
+            print(msg)
+            logger.warning(msg)
+        return True
+
+    def _platform_starts_simulation(self) -> bool:
+        """Return whether ``start_simulation()`` itself starts the TestRun.
+
+        Only then is the simulation guaranteed not to run during the startup
+        centering. With CarMaker and ``auto_start`` off or no ``testrun_name``
+        the experimenter starts it, possibly before the platform is ready.
+        """
+        if self._profile.simulator != SimulatorBackend.CARMAKER:
+            return True
+        adapter = self._profile.carmaker_adapter
+        return bool(adapter.auto_start and adapter.testrun_name)
 
     def shutdown(self) -> None:
         """Tear down every subsystem safely."""

@@ -22,12 +22,15 @@ Open the named files next to it. Terms are explained in the
    1. Wake up the wheel sensors. A real wheel moves briefly to the left and right.
    2. Connect the seat relay and the audio output, if enabled.
    3. Update the display once.
-   4. Start the simulation. This only has an effect if the profile names a CarMaker
+   4. Turn a real wheel slowly to the centre, see [`safety.md`](safety.md#startup-centering).
+      Skipped with `--no-wheel-centering`, or if CarMaker is started outside the platform.
+   5. Start the simulation. This only has an effect if the profile names a CarMaker
       TestRun and `auto_start` is on; the platform then waits
       `auto_start_delay_s` seconds first.
 
 If `build()` fails, the program prints `Failed to build system` and ends. If a
-step in `run()` fails, the error is logged and everything is shut down. In both cases
+step in `run()` fails or the centering is aborted with the emergency stop or Ctrl+C,
+the reason is logged and everything is shut down. In both cases
 the exit code is 1.
 
 ## One control cycle
@@ -63,7 +66,7 @@ works in this order:
 1. Compute the effective target angle from the simulator target and the target mode.
 2. Check for a takeover, then read the button requests.
 3. Update the state machine. It is the only place where the system state changes.
-4. Shape the target for the new state, for example the ramp during re-engage.
+4. Shape the target for the new state, for example the ramp at the start and during re-engage.
 5. Run the algorithm of the new state: the PID controller in `AUTOMATED_DRIVING` and
    `RE_ENGAGING`, the steering-feel model in `DRIVER_OVERRIDE` and
    `MANUAL_DRIVING`, and none in `INIT`, `IDLE` and `FAULT`.
@@ -78,7 +81,7 @@ The optional steering-fault injection hooks in at two points, depending on its m
 | Mode | Where | Effect |
 |---|---|---|
 | `DRIVER_OVERRIDE` | Before the state machine | Reports a takeover, so the state changes in the same cycle |
-| `ANGLE_OFFSET` | After step 4 | The target stops following the simulator. It moves smoothly from its value at the trigger to that value plus `target_delta_deg`, and wheel and simulator follow it. |
+| `ANGLE_OFFSET` | After step 4, once no ramp is running | The target stops following the simulator. It moves smoothly from its value at the trigger to that value plus `target_delta_deg`, and wheel and simulator follow it. |
 | `ALERT_ONLY` | After step 4 | Triggers only the warnings; the steering stays correct |
 
 ## Shutdown

@@ -77,9 +77,19 @@ class SteeringFaultInjector:
             self.apply(context.flags.system_state, context)
 
     def apply_after_state_machine(
-        self, current_state: SystemState, context: ControlLoopContext,
+        self,
+        current_state: SystemState,
+        context: ControlLoopContext,
+        *,
+        hold_trigger: bool = False,
     ) -> None:
         """Apply post-state-machine fault effects (target mutation or alerting).
+
+        ``hold_trigger`` delays a not-yet-started ANGLE_OFFSET fault while the
+        orchestrator still shapes the setpoint (entry or re-engage ramp). The
+        fault anchor is then the live target the vehicle is actually steered
+        to, so neither the wheel nor the vehicle steering command jumps. A
+        fault that is already running is not affected.
 
         Ordering contract: ANGLE_OFFSET mode rewrites the effective steering
         target consumed by the control strategies, so this hook MUST run after
@@ -93,7 +103,7 @@ class SteeringFaultInjector:
             SteeringFaultInjectionMode.ANGLE_OFFSET,
             SteeringFaultInjectionMode.ALERT_ONLY,
         }:
-            self.apply(current_state, context)
+            self.apply(current_state, context, hold_trigger=hold_trigger)
 
     def reset(self) -> None:
         """Reset per-run state so the injector is re-armed for the next run segment."""
@@ -108,15 +118,25 @@ class SteeringFaultInjector:
         self._fault_target_delta_deg = 0.0
         self._fault_goal_target_deg = None
 
-    def apply(self, current_state: SystemState, context: ControlLoopContext) -> None:
-        """Apply the configured fault-injection mode."""
+    def apply(
+        self,
+        current_state: SystemState,
+        context: ControlLoopContext,
+        *,
+        hold_trigger: bool = False,
+    ) -> None:
+        """Apply the configured fault-injection mode.
+
+        ``hold_trigger`` only affects ANGLE_OFFSET, see
+        :meth:`apply_after_state_machine`.
+        """
         self._advance_warning_delay(current_state, context.dt)
         if self.mode == SteeringFaultInjectionMode.DRIVER_OVERRIDE:
             self._apply_driver_override(current_state, context)
         elif self.mode == SteeringFaultInjectionMode.ALERT_ONLY:
             self._apply_alert_only(current_state, context)
         else:
-            self._apply_angle_offset(current_state, context)
+            self._apply_angle_offset(current_state, context, hold_trigger=hold_trigger)
 
     def _gate_check(
         self, current_state: SystemState, context: ControlLoopContext,
@@ -156,7 +176,11 @@ class SteeringFaultInjector:
         return True
 
     def _apply_angle_offset(
-        self, current_state: SystemState, context: ControlLoopContext,
+        self,
+        current_state: SystemState,
+        context: ControlLoopContext,
+        *,
+        hold_trigger: bool = False,
     ) -> None:
         if not self._gate_check(current_state, context):
             return
@@ -164,7 +188,7 @@ class SteeringFaultInjector:
         cfg = self.config
         distance = context.sim.distance_from_start_m
 
-        if not self._faulting and distance > cfg.trigger_distance_m:
+        if not self._faulting and distance > cfg.trigger_distance_m and not hold_trigger:
             self._faulting = True
             self._elapsed_s = 0.0
             self._schedule_warning()

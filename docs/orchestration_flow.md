@@ -49,9 +49,9 @@ is what the PID and the takeover detector work with.
 
 ## Why three passes?
 
-**The detector must see the shaped target.** After a re-engage the PID target moves
-along an S-curve from the wheel angle to the real target. This ramp runs through
-`RE_ENGAGING` and continues in `AUTOMATED_DRIVING`. Compared with the unshaped
+**The detector must see the shaped target.** After a re-engage, and when automated driving
+starts from `INIT` or `IDLE`, the PID target moves along an S-curve from the wheel angle
+to the real target. Compared with the unshaped
 target, the wheel would appear to be far off, and the detector could report a
 takeover that the driver did not make. So pass 1 shapes the target before the
 detector runs.
@@ -68,8 +68,14 @@ untouched. Otherwise the ramp would run at double speed. The rate limit of the r
 not update it.
 `tests/domain/test_orchestration_flow.py` checks this.
 
-With `re_engage_setpoint_ramp_time_s = 0.0` the trajectory is disabled and passes 1
-and 3 leave the mapped target unchanged. The default is 1.2 s.
+The trajectory has two triggers. Both are evaluated in pass 3 only:
+
+| Trigger | Duration | Turned off with |
+|---|---|---|
+| Manual state -> `RE_ENGAGING` | `re_engage_setpoint_ramp_time_s` (1.2 s) | `re_engage_setpoint_ramp_time_s = 0.0` |
+| `INIT` or `IDLE` -> `AUTOMATED_DRIVING` | Depends on the distance, see [`state_machine.md`](state_machine.md#start-of-automated-driving) | `auto_entry_setpoint_max_rate_deg_s = 0.0` |
+
+If both are turned off, passes 1 and 3 leave the mapped target unchanged.
 
 ## Steering command during the release check
 
@@ -88,18 +94,18 @@ hook does the work:
 | Mode | Hook | Why there |
 |---|---|---|
 | `DRIVER_OVERRIDE` | `apply_before_state_machine()` | Sets `takeover_detected`, `takeover_level` and `takeover_reason`. The state machine must react in the same cycle, so the hook runs after the detector and before the state machine. |
-| `ANGLE_OFFSET` | `apply_after_state_machine()` | Rewrites the effective target. It must not influence the transition decision, but the strategy has to see the faulty target. |
+| `ANGLE_OFFSET` | `apply_after_state_machine()` | Rewrites the effective target. It must not influence the transition decision, but the strategy has to see the faulty target. While a setpoint ramp is running, the orchestrator holds the trigger back (`hold_trigger`), so the fault starts from the real target and the wheel does not jump. |
 | `ALERT_ONLY` | `apply_after_state_machine()` | Changes neither flags nor target. It only marks the fault as active for warnings and telemetry. |
 
 ## Strategy reset
 
-`_select_command()` resets a strategy before its first use after a hand-over:
+`_select_command()` resets a strategy when its group of states is entered from outside:
 
-- manual -> automated: the PID (clears the integrator),
-- automated -> manual: the steering feel (clears the slew limiter).
+- any other state -> automated: the PID (clears the integrator),
+- any other state -> manual: the steering feel (clears the slew limiter).
 
-There is no reset after `IDLE`. If the simulator is paused in `AUTOMATED_DRIVING` and
-then continues, the PID keeps its integrator value.
+This includes `INIT` and `IDLE`, so a pause of the simulator does not leave old values.
+There is no reset within a group, for example `RE_ENGAGING` -> `AUTOMATED_DRIVING`.
 
 ## The `_finalise_command` pipeline
 

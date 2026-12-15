@@ -28,6 +28,15 @@ class BaseWheel(ABC):
         """Safely zeroes out forces and releases the USB/hardware locks."""
         pass
 
+    @property
+    def steering_reading_confirmed(self) -> bool:
+        """Return whether the steering angle comes from a real sensor reading.
+
+        Adapters whose driver may report a placeholder value (0) before the
+        first real reading override this; the default is ``True``.
+        """
+        return True
+
     def ffb_snapshot(self) -> dict[str, int]:
         """Return per-cycle FFB pipeline counters, or ``{}`` if not applicable."""
         return {}

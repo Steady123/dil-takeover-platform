@@ -420,3 +420,160 @@ class TestReEngageSetpointSlewCap:
         )
         assert BlendingConfig().re_engage_setpoint_max_slew_deg_s == pytest.approx(60.0)
         assert router.re_engage_trajectory.max_slew_deg_s == pytest.approx(60.0)
+
+
+# =================================================================
+# Auto-entry ramp (INIT/IDLE -> AUTOMATED_DRIVING)
+# =================================================================
+
+
+def _entry_trajectory(rate: float = 30.0, min_ramp: float = 1.0) -> ReEngageSetpointTrajectory:
+    return ReEngageSetpointTrajectory(
+        ramp_time_s=0.0,
+        auto_entry_max_rate_deg_s=rate,
+        auto_entry_min_ramp_time_s=min_ramp,
+    )
+
+
+def _entry_context(wheel_angle: float) -> ControlLoopContext:
+    return _unit_ctx(wheel_angle)
+
+
+def _apply(traj, state, ctx, goal, *, preview_only=False):
+    """Apply one cycle with the live goal restored first, as the mapper does."""
+    ctx.sim.effective_target_angle = goal
+    ctx.sim.effective_target_velocity = 0.0
+    traj.apply(state, ctx, preview_only=preview_only)
+
+
+class TestAutoEntryRamp:
+
+    def test_auto_entry_from_init_starts_at_wheel_angle(self):
+        traj = _entry_trajectory()
+        ctx = _entry_context(wheel_angle=30.0)
+        _apply(traj, SystemState.INIT, ctx, goal=0.0)
+        _apply(traj, SystemState.AUTOMATED_DRIVING, ctx, goal=0.0)
+
+        assert ctx.sim.effective_target_angle == pytest.approx(30.0, abs=0.5)
+        assert traj.episode_ramp_time_s == pytest.approx(1.5)  # 1.5 * 30 / 30
+
+    def test_auto_entry_peak_rate_is_bounded(self):
+        traj = _entry_trajectory()
+        ctx = _entry_context(wheel_angle=30.0)
+        _apply(traj, SystemState.INIT, ctx, goal=0.0)
+        velocities = []
+        for _ in range(150):
+            _apply(traj, SystemState.AUTOMATED_DRIVING, ctx, goal=0.0)
+            velocities.append(ctx.sim.effective_target_velocity)
+
+        assert max(abs(v) for v in velocities) <= 30.0 + 1e-6
+        assert max(abs(v) for v in velocities) >= 29.0
+        assert ctx.sim.effective_target_angle == pytest.approx(0.0, abs=1e-6)
+
+    def test_auto_entry_uses_min_ramp_time_for_small_offsets(self):
+        traj = _entry_trajectory()
+        ctx = _entry_context(wheel_angle=3.0)
+        _apply(traj, SystemState.INIT, ctx, goal=0.0)
+        for _ in range(50):
+            _apply(traj, SystemState.AUTOMATED_DRIVING, ctx, goal=0.0)
+
+        assert traj.episode_ramp_time_s == pytest.approx(1.0)
+        assert ctx.sim.effective_target_angle == pytest.approx(1.5, abs=0.05)
+
+    def test_auto_entry_from_idle_ramps_to_nonzero_goal(self):
+        """Resume after a CarMaker pause in a curve: start at the wheel, not at 0."""
+        traj = _entry_trajectory()
+        ctx = _entry_context(wheel_angle=5.0)
+        _apply(traj, SystemState.IDLE, ctx, goal=20.0)
+        _apply(traj, SystemState.AUTOMATED_DRIVING, ctx, goal=20.0)
+
+        assert ctx.sim.effective_target_angle == pytest.approx(5.0, abs=0.5)
+        assert traj.active is True
+
+    def test_auto_entry_disabled_when_rate_is_zero(self):
+        traj = _entry_trajectory(rate=0.0)
+        ctx = _entry_context(wheel_angle=30.0)
+        _apply(traj, SystemState.INIT, ctx, goal=0.0)
+        _apply(traj, SystemState.AUTOMATED_DRIVING, ctx, goal=0.0)
+
+        assert ctx.sim.effective_target_angle == 0.0
+        assert traj.active is False
+
+    def test_preview_does_not_start_auto_entry_episode(self):
+        traj = _entry_trajectory()
+        ctx = _entry_context(wheel_angle=30.0)
+        _apply(traj, SystemState.INIT, ctx, goal=0.0)
+        _apply(traj, SystemState.AUTOMATED_DRIVING, ctx, goal=0.0, preview_only=True)
+
+        assert ctx.sim.effective_target_angle == 0.0
+        assert traj.active is False
+
+    def test_no_auto_entry_ramp_for_manual_post_init_state(self):
+        traj = _entry_trajectory()
+        ctx = _entry_context(wheel_angle=30.0)
+        _apply(traj, SystemState.INIT, ctx, goal=0.0)
+        _apply(traj, SystemState.MANUAL_DRIVING, ctx, goal=0.0)
+
+        assert traj.active is False
+
+    @pytest.mark.parametrize(("rate", "expect_takeover"), [(30.0, False), (0.0, True)])
+    def test_entry_ramp_prevents_immediate_abs_angle_takeover(self, rate, expect_takeover):
+        """Wheel held at 30 deg on entry: no ABS_ANGLE take-over while the ramp runs."""
+        router = SteeringOrchestrator(
+            takeover_strategy=ThresholdTakeoverModel(
+                startup_grace_cycles=0,
+                hard_enter_cycles=1,
+                hard_exit_cycles=1,
+                soft_enter_cycles=1,
+                soft_exit_cycles=1,
+            ),
+            auto_control_strategy=PidAngleController(cfg=PIDConfig()),
+            steering_feel_strategy=ScheduledSteeringFeelModel(cfg=ScheduledSteeringFeelConfig()),
+            blending=BlendingConfig(auto_entry_setpoint_max_rate_deg_s=rate),
+            orchestrator=OrchestratorConfig(target_mode=SteeringTargetMode.FULL_RANGE),
+        )
+        ctx = ControlLoopContext()
+        states = []
+        for _ in range(20):
+            ctx.reset_flags()
+            ctx.sim.status = 1
+            ctx.sim.is_active = True
+            ctx.sim.target_angle = 0.0
+            ctx.wheel.angle = 30.0
+            router.step(ctx)
+            states.append(ctx.flags.system_state)
+
+        assert (SystemState.DRIVER_OVERRIDE in states) is expect_takeover
+        if not expect_takeover:
+            assert set(states) == {SystemState.AUTOMATED_DRIVING}
+
+    def test_slew_cap_does_not_bind_on_auto_entry(self):
+        """The 30 deg/s auto-entry ramp stays below the default 60 deg/s cap."""
+        capped = ReEngageSetpointTrajectory(
+            ramp_time_s=0.0, max_slew_deg_s=60.0, auto_entry_max_rate_deg_s=30.0,
+        )
+        uncapped = _entry_trajectory()
+        ctx_capped = _entry_context(wheel_angle=30.0)
+        ctx_uncapped = _entry_context(wheel_angle=30.0)
+        _apply(capped, SystemState.INIT, ctx_capped, goal=0.0)
+        _apply(uncapped, SystemState.INIT, ctx_uncapped, goal=0.0)
+        for _ in range(200):
+            _apply(capped, SystemState.AUTOMATED_DRIVING, ctx_capped, goal=0.0)
+            _apply(uncapped, SystemState.AUTOMATED_DRIVING, ctx_uncapped, goal=0.0)
+            assert ctx_capped.sim.effective_target_angle == pytest.approx(
+                ctx_uncapped.sim.effective_target_angle, abs=1e-9)
+        assert capped.active is False
+
+    def test_slew_cap_limits_goal_jump_during_auto_entry(self):
+        """A goal jump during the auto-entry ramp moves the setpoint at most max_slew per second."""
+        traj = ReEngageSetpointTrajectory(
+            ramp_time_s=0.0, max_slew_deg_s=60.0, auto_entry_max_rate_deg_s=30.0,
+        )
+        ctx = _entry_context(wheel_angle=10.0)
+        _apply(traj, SystemState.INIT, ctx, goal=0.0)
+        _apply(traj, SystemState.AUTOMATED_DRIVING, ctx, goal=0.0)
+        prev = ctx.sim.effective_target_angle
+        for _ in range(300):
+            _apply(traj, SystemState.AUTOMATED_DRIVING, ctx, goal=-150.0)
+            assert abs(ctx.sim.effective_target_angle - prev) <= 60.0 * _DT + 1e-9
+            prev = ctx.sim.effective_target_angle

@@ -84,6 +84,11 @@ program exits with code 1. A `UserWarning` is printed and the session continues.
 |---|---|---|
 | all `*_cycles` fields | >= 0 | always |
 | `simulators.carmaker_adapter.auto_start_delay_s` | >= 0 | always |
+| `transitions.blending.auto_entry_setpoint_max_rate_deg_s`, `auto_entry_setpoint_min_ramp_time_s` | >= 0 | always |
+| `hardware.startup_centering`: all fields except `target_deg` and `max_tracking_error_deg` | > 0 | centring enabled |
+| `hardware.startup_centering`: `target_deg` plus `tolerance_deg` | less than half the wheel range (540 deg) | centring enabled |
+| `hardware.startup_centering`: `max_tracking_error_deg` | larger than `tolerance_deg` | centring enabled |
+| `hardware.startup_centering`: `max_torque` | <= 32000 (`MAX_SAFE_TORQUE_COMMAND`) | centring enabled |
 | `fault_injection.steering.trigger_distance_m` | >= 0 | always |
 | `fault_injection.steering.warn_delay_s` | finite and >= 0 | always |
 | `fault_injection.steering.ramp_time_s` | >= 0 | mode `ANGLE_OFFSET` |
@@ -114,6 +119,8 @@ used.
 | `stall_torque_threshold` or `mismatch_torque_threshold` > 32000 (`MAX_SAFE_TORQUE_COMMAND`) | The check can never fire; the torque limit fires first |
 | `endstop_buffer_deg` >= 540 (half the wheel range) | The endstop check would fire even at the centre |
 | `runaway_angle_rate_deg` <= 0 | The runaway check would misfire |
+| `startup_centering.max_torque` > 8000 | The driver may not be able to hold the wheel |
+| `startup_centering.max_rate_deg_s` > 30 | The centring is meant to be slow |
 | Restricted target mode with too small cycle counts | See [Settings for restricted target modes](#settings-for-restricted-target-modes) |
 
 The relation between takeover detection and the watchdog is explained in
@@ -165,6 +172,27 @@ Conventions in the tables:
 Device and axis numbers of each setup are in `_PEDAL_SETUPS` in
 `config/hardware_config.py`. How to check them:
 [`infrastructure/hardware/README.md`](../../infrastructure/hardware/README.md).
+
+#### `hardware.startup_centering`
+
+Turns the wheel slowly to the centre before the simulation starts. What happens and how
+to stop it: [`infrastructure/hardware/README.md`](../../infrastructure/hardware/README.md#movement-at-startup).
+`python main.py --no-wheel-centering` turns it off for one run. With CarMaker it only
+runs if the platform starts the simulation itself (`auto_start` is `true` and
+`testrun_name` is set).
+
+| Field | Type | Default | Unit | Meaning |
+|---|---|---|---|---|
+| `enabled` | bool | `true` | | Turn the centring on or off |
+| `target_deg` | float | `0.0` | deg | Target angle |
+| `tolerance_deg` | float | `5.0` | deg | A wheel that is this close to the target is not moved |
+| `max_rate_deg_s` | float | `10.0` | deg/s | Largest speed of the target angle |
+| `max_torque` | float | `4000.0` | raw | Force limit, about 12 % of full scale |
+| `max_tracking_error_deg` | float | `15.0` | deg | Above this difference between target and wheel, the wheel counts as blocked |
+| `max_tracking_error_s` | float | `2.0` | s | Stop after the wheel was blocked or held for this long |
+| `settle_velocity_deg_s` | float | `5.0` | deg/s | Below this speed the wheel counts as standing still |
+| `settle_time_s` | float | `0.3` | s | Time for which the wheel must stand still near the target |
+| `settle_timeout_s` | float | `5.0` | s | Extra time after the movement before the platform gives up |
 
 ### `orchestrator`
 
@@ -295,7 +323,9 @@ What happens between automated and manual driving. The states are described in
 | `auto_to_manual_max_slew_deg_s` | float | `60.0` | deg/s | Extends that fade when the angle difference is large, so that the average change is at most this fast; 0 turns this off |
 | `steering_manual_to_re_engage_blend_time_s` | float | `0.0` | s | Fade of the vehicle steering angle from manual to automated |
 | `re_engage_setpoint_ramp_time_s` | float | `1.2` | s | Time to move the wheel target from the current wheel angle to the simulator target when re-engaging; 0 turns the ramp off |
-| `re_engage_setpoint_max_slew_deg_s` | float | `60.0` | deg/s | Largest speed of the wheel target during this ramp. If the simulator target is still far away after the ramp time, the target keeps moving at this speed until it has caught up; 0 turns the limit off. No effect if the ramp is off |
+| `re_engage_setpoint_max_slew_deg_s` | float | `60.0` | deg/s | Largest speed of the wheel target during this ramp. If the simulator target is still far away after the ramp time, the target keeps moving at this speed until it has caught up; 0 turns the limit off. Also applies to the next ramp |
+| `auto_entry_setpoint_max_rate_deg_s` | float | `30.0` | deg/s | Speed of the ramp that moves the wheel target from the wheel angle to the simulator target when automated driving starts from `INIT` or `IDLE`; 0 turns this ramp off |
+| `auto_entry_setpoint_min_ramp_time_s` | float | `1.0` | s | Shortest duration of that ramp |
 | `steering_blend_time_s` | float | `0.0` | s | No effect: the two direction-specific fields always take precedence |
 
 #### `transitions.re_engage`
@@ -402,7 +432,8 @@ Triggers a steering fault, a warning, or both at a given position on the road.
 | `ALERT_ONLY` | Does not touch the steering. Only the configured warnings are given |
 
 **Trigger.** The fault triggers only in `AUTOMATED_DRIVING` and ends when that
-state is left. The position comes from the CarMaker quantity `Car.Road.sRoad`
+state is left. An `ANGLE_OFFSET` fault waits until a running start or re-engage ramp
+of the wheel target has finished. The position comes from the CarMaker quantity `Car.Road.sRoad`
 and is recorded as `sim_distance_from_start_m` in `telemetry.csv`. To find a
 trigger value, drive the scenario once and read this column at the desired
 place. With the mock simulator the position is speed multiplied by time.

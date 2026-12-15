@@ -171,8 +171,8 @@ For CarMaker you need:
    Until the simulation runs, the platform waits in state `INIT` and records
    nothing.
 
-For a real wheel, the motor moves the wheel on its own, starting with a short
-left-right jolt at program start. Before the first run, read
+For a real wheel, the motor moves the wheel on its own: at program start with a short
+left-right jolt and then slowly to the centre. Before the first run, read
 [`infrastructure/hardware/README.md`](infrastructure/hardware/README.md) (setup)
 and [`docs/safety.md`](docs/safety.md) (protective functions and limits), and
 have the setup checked by your lab supervisor.
@@ -194,7 +194,8 @@ document list is [`docs/README.md`](docs/README.md).
 ## Repository layout
 
 ```text
-main.py              Entry point (--profile, --dump-default-profile, --participant, --condition)
+main.py              Entry point (--profile, --dump-default-profile, --participant, --condition,
+                     --no-wheel-centering)
 config/              Hardware and CarMaker constants, run profile (RunProfile)
 core/                Shared data: ControlLoopContext, commands, enums
 domain/

@@ -13,6 +13,7 @@ from config.run_profile import (
     HardwareSetupConfig,
     RunProfile,
     SimulatorBackend,
+    StartupCenteringConfig,
     SteeringFaultInjectionConfig,
     SteeringFaultInjectionMode,
     SteeringTargetMode,
@@ -22,6 +23,7 @@ from config.run_profile import (
     load_profile,
     profile_from_mapping,
 )
+from config.run_profile.profile_io import profile_to_dict
 from core.enums import SystemState
 
 
@@ -207,6 +209,7 @@ def test_grouped_layout_covers_all_run_profile_fields() -> None:
         "wheel",
         "simulator",
         "hardware",
+        "startup_centering",
         "steering_model",
         "takeover_strategy",
         "auto_control_strategy",
@@ -335,6 +338,25 @@ def test_profile_from_mapping_loads_audio_cues() -> None:
     assert profile.audio_cues.indicator.volume == pytest.approx(0.7)
     assert profile.audio_cues.fault_warning.file_path == "C:/tmp/fault.mp3"
     assert profile.audio_cues.fault_warning.cooldown_s == pytest.approx(1.5)
+
+
+def test_startup_centering_round_trip() -> None:
+    profile = profile_from_mapping(
+        {"hardware": {"startup_centering": {"enabled": False, "max_rate_deg_s": 5.0}}}
+    )
+
+    assert isinstance(profile.startup_centering, StartupCenteringConfig)
+    assert profile.startup_centering.enabled is False
+    assert profile.startup_centering.max_rate_deg_s == 5.0
+    assert profile_to_dict(RunProfile())["hardware"]["startup_centering"]["tolerance_deg"] == 5.0
+
+
+def test_startup_centering_defaults_match_design() -> None:
+    cfg = StartupCenteringConfig()
+
+    assert (cfg.enabled, cfg.target_deg, cfg.tolerance_deg, cfg.max_rate_deg_s) == (True, 0.0, 5.0, 10.0)
+    assert (cfg.max_torque, cfg.max_tracking_error_deg, cfg.max_tracking_error_s) == (4000.0, 15.0, 2.0)
+    assert (cfg.settle_velocity_deg_s, cfg.settle_time_s, cfg.settle_timeout_s) == (5.0, 0.3, 5.0)
 
 
 @pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "utf-16"])

@@ -24,10 +24,10 @@ The abstract base classes are in `domain/algorithms/base.py`:
 | `BaseControlStrategy` | `calculate(context)` | returns a `ControlCommand` with the torque |
 | `BaseTakeoverDetector` | `evaluate(context)` | writes the takeover fields in `context.flags` |
 
-Both have `reset_state()`. The orchestrator resets a control strategy when the system
-changes between manual and automated states, so that old integrator values do not cause
-a torque jump. It does not reset after `IDLE`. The takeover detector resets itself
-outside the automated states.
+Both have `reset_state()`. The orchestrator resets a control strategy each time the
+system enters its group of states from outside, also after `INIT` and `IDLE`, so that old
+integrator values do not cause a torque jump. The takeover detector resets itself outside
+the automated states.
 
 Units: angles in deg, angular speed in deg/s, vehicle speed in km/h, lateral acceleration
 in m/s^2. Torques are SDL2 force units (integer range of the force-feedback interface,
@@ -47,8 +47,8 @@ raw    = Kp*e + Ki*integral(e) + Kd*e_vel*d_fade + Kff*effective_target_velocity
 torque = rate_limit(clamp(raw, +/-max_output_torque))
 ```
 
-The effective target is the simulator target after target mode, re-engage ramp and fault
-injection.
+The effective target is the simulator target after target mode, start or re-engage ramp
+and fault injection.
 
 | Parameter | Default | Meaning |
 |---|---|---|

@@ -7,7 +7,7 @@ the instructions for using them on the real rig. Without hardware you only need
 Terms such as takeover, re-engage and FFB (force feedback) are explained in the
 [glossary](../../docs/handbook.md#glossary).
 
-> **Safety in short.** A real wheel moves by itself: briefly while the app
+> **Safety in short.** A real wheel moves by itself: while the app
 > starts, and continuously during automated driving, which by default begins as
 > soon as the simulator is ready. The emergency-stop button on the wheel is a
 > software function and does not replace switching off the wheel base. Read
@@ -97,9 +97,27 @@ direction and then in the other, 0.1 s each, with a constant force of 6000
 counts (about 18 % of full scale). **Keep your hands off the wheel while the app
 starts.**
 
+Then the app turns the wheel slowly to the centre if it is more than 5 deg away: with at
+most 10 deg/s and a force of at most 4000 counts (about 12 % of full scale). A wheel at
+90 deg needs about 14 s. The console shows the progress.
+
+- **To stop it,** press the emergency-stop button or Ctrl+C. The force goes to zero at
+  once and the app ends without starting the simulation.
+- If you hold the wheel against the movement for about 2 s, the app gives up and continues
+  the start.
+- With CarMaker, the app only centres the wheel if it starts the simulation itself
+  (`auto_start` is `true` and `testrun_name` is set). It also skips the movement if the
+  steering axis has not reported a real value yet.
+- Turn it off with `hardware.startup_centering.enabled: false` in the profile, or for one
+  run with `python main.py --no-wheel-centering`.
+
+The app does not centre the wheel when it ends. Protection and limits:
+[`docs/safety.md`](../../docs/safety.md#startup-centering).
+
 With the default `orchestrator.post_init_state` (`AUTOMATED_DRIVING`), the wheel
 then follows the steering angle of the simulator as soon as the simulator is
-ready. No button press is needed.
+ready. No button press is needed. It approaches this angle on a ramp, see
+[`docs/state_machine.md`](../../docs/state_machine.md#start-of-automated-driving).
 
 ### Buttons
 
@@ -128,7 +146,8 @@ Pressing `WARN` has these effects:
 - The app cannot leave `FAULT`; restart it to continue. By default the watchdog
   closes it after 500 cycles in `FAULT` (5 s at 100 Hz).
 
-The button works only while the control loop runs and reads the wheel. It has no
+The button works only during the centring at startup and while the control loop runs and
+reads the wheel. It has no
 effect if the app hangs or has crashed, or if the USB connection is lost. It does
 not disconnect the motor from power and **does not replace switching off the
 wheel base**. Know where that switch is before you start the app.
@@ -279,6 +298,7 @@ The self-test switches the selected relay channels on, so the motors vibrate.
 | `apply_command(command)` | Every cycle | Send the force command |
 | `shutdown()` | Once, at the end | Stop all forces and release the device |
 | `ffb_snapshot()` | Every logged cycle | Optional: return force-feedback counters for the telemetry |
+| `steering_reading_confirmed` | Once, before the centring | Optional property: `False` while the angle may still be a placeholder |
 
 To add a backend, follow the section on new wheel backends in
 [`docs/extending.md`](../../docs/extending.md).
