@@ -1,4 +1,4 @@
-"""CarMakerSimulatorAdapter: thin facade combining connection, worker and soft-accel.
+"""CarMakerSimulatorAdapter: thin facade combining connection and worker.
 
 Implements :class:`BaseSimulator` and is instantiated by
 :mod:`application.app_builder`.
@@ -15,7 +15,6 @@ from infrastructure.hardware.input.signal_processing import LowPassFilter
 from infrastructure.simulator.base_sim import BaseSimulator
 from infrastructure.simulator.carmaker.carmaker_connection import CarMakerConnection
 from infrastructure.simulator.carmaker.carmaker_worker import CarMakerWorker
-from infrastructure.simulator.carmaker.soft_accel_mixer import SoftAccelMixer
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +34,7 @@ class CarMakerSimulatorAdapter(BaseSimulator):
         auto_start_delay_s: float = 5.0,
         verbose: bool = False,
     ):
-        """Initialise SoftAccelMixer, low-pass filters, connection and worker.
+        """Initialise low-pass filters, connection and worker.
         
         Args:
             host: CarMaker host IP address.
@@ -50,12 +49,6 @@ class CarMakerSimulatorAdapter(BaseSimulator):
         """
         self._stale_timeout_s = stale_timeout_s
         self._auto_start_delay_s = auto_start_delay_s
-
-        # Soft-accel mix (standalone class).
-        self._mixer = SoftAccelMixer(
-            strategy=CarMakerConfig.SOFT_ACCEL_STRATEGY,
-            additive_factor=CarMakerConfig.SOFT_ACCEL_ADDITIVE_FACTOR,
-        )
 
         # Low-pass on DM.Steer.AngVel -> spike smoothing, removes
         # quantisation spikes.
@@ -173,11 +166,8 @@ class CarMakerSimulatorAdapter(BaseSimulator):
             # release request and can unintentionally release other active
             # DVA channels.
             if snapshot.dm_brake <= 0.0:
-                gas_val = self._mixer.mix(
-                    driver_intensity=float(command.sim_accel_override),
-                    dm_gas=snapshot.dm_gas,
-                    dva_gas_active=self._worker.dva_gas_active,
-                )
+                # The driver's pedal replaces the IPGDriver throttle.
+                gas_val = max(0.0, min(1.0, float(command.sim_accel_override)))
             else:
                 gas_val = 0.0
 
@@ -219,6 +209,5 @@ class CarMakerSimulatorAdapter(BaseSimulator):
             "dva_gas_active": self._worker.dva_gas_active,
             "dva_brake_active": self._worker.dva_brake_active,
             "dva_selector_active": self._worker.dva_selector_active,
-            "soft_accel_strategy": self._mixer.strategy.value,
         })
         return diag
