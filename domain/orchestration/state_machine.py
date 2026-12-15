@@ -42,8 +42,16 @@ class StateMachine:
         self._re_engage_max_hw_center_deg = cfg.re_engage.max_wheel_center_deviation_deg
         self._re_engage_grace_cycles = cfg.re_engage.grace_cycles
         self._target_mode: SteeringTargetMode = cfg.target_mode
+        # The release check relies on the angle check, which only FULL_RANGE runs.
+        self._release_check_cycles = (
+            cfg.re_engage.release_check_cycles
+            if cfg.target_mode == SteeringTargetMode.FULL_RANGE
+            else 0
+        )
         self._re_engage_counter: int = 0
         self._re_engage_grace_counter: int = 0
+        self._release_counter: int = 0
+        self._release_active: bool = False
         self._min_override_dwell_cycles = cfg.dwell.min_override_dwell_cycles
         self._min_manual_dwell_cycles = cfg.dwell.min_manual_dwell_cycles
         self._override_dwell_counter: int = 0
@@ -58,6 +66,16 @@ class StateMachine:
                 f"got {cfg.post_init_state!r}"
             )
         self._post_init_state: SystemState = cfg.post_init_state
+
+    @property
+    def re_engage_steering_released(self) -> bool:
+        """True while RE_ENGAGING runs its release check.
+
+        During the release check the simulator steering command is released,
+        so the simulator target reflects the real driver-model demand instead
+        of an echo of our own write.
+        """
+        return self.current_state == SystemState.RE_ENGAGING and self._release_active
 
     def update(self, context: ControlLoopContext) -> None:
         """Evaluate inputs, transition state, and update dwell counters."""
@@ -192,8 +210,7 @@ class StateMachine:
 
         rejection = self._check_re_engage_preconditions(context, sim)
         if rejection == ReEngageRejection.NONE:
-            self._re_engage_counter = 0
-            self._re_engage_grace_counter = 0
+            self._reset_re_engage()
             context.flags.re_engage_progress = 0.0
             context.flags.re_engage_rejection = ReEngageRejection.NONE
             self._enter(SystemState.RE_ENGAGING, context)
@@ -225,14 +242,25 @@ class StateMachine:
             in_grace and bool(context.flags.takeover_detected)
         )
 
-        self._re_engage_counter += 1
+        if self._release_active:
+            self._release_counter += 1
+        else:
+            self._re_engage_counter += 1
+            if (self._re_engage_counter >= self._re_engage_cycles
+                    and self._release_check_cycles > 0):
+                # Validation done: release the steering write so the real
+                # simulator target becomes visible to the release check.
+                self._release_active = True
+
+        total_cycles = self._re_engage_cycles + self._release_check_cycles
         progress = (
-            min(1.0, self._re_engage_counter / self._re_engage_cycles)
-            if self._re_engage_cycles > 0 else 1.0
+            min(1.0, (self._re_engage_counter + self._release_counter) / total_cycles)
+            if total_cycles > 0 else 1.0
         )
         context.flags.re_engage_progress = progress
 
-        if self._re_engage_counter >= self._re_engage_cycles:
+        if (self._re_engage_counter >= self._re_engage_cycles
+                and self._release_counter >= self._release_check_cycles):
             self._reset_re_engage()
             context.flags.re_engage_progress = 1.0
             context.flags.re_engage_rejection = ReEngageRejection.NONE
@@ -245,6 +273,8 @@ class StateMachine:
     def _reset_re_engage(self) -> None:
         self._re_engage_counter = 0
         self._re_engage_grace_counter = 0
+        self._release_counter = 0
+        self._release_active = False
 
     def _tick_dwell_counters(self, state_at_entry: SystemState) -> None:
         if self.current_state == SystemState.DRIVER_OVERRIDE:
@@ -273,12 +303,16 @@ class StateMachine:
             return ReEngageRejection.SDL2_WHEEL_NOT_CENTERED
 
         # Angle check only meaningful in FULL_RANGE mode.
-        if self._target_mode == SteeringTargetMode.FULL_RANGE:
-            angle_error = abs(context.wheel.angle - context.sim.target_angle)
-            if angle_error > self._re_engage_max_angle_error:
-                return ReEngageRejection.ANGLE_TOO_LARGE
+        if (self._target_mode == SteeringTargetMode.FULL_RANGE
+                and self._angle_error_too_large(context)):
+            return ReEngageRejection.ANGLE_TOO_LARGE
 
         return ReEngageRejection.NONE
+
+    def _angle_error_too_large(self, context: ControlLoopContext) -> bool:
+        """Return whether |wheel - simulator target| exceeds the re-engage limit (deg)."""
+        angle_error = abs(context.wheel.angle - context.sim.target_angle)
+        return angle_error > self._re_engage_max_angle_error
 
     def _check_re_engage_abort(
         self, context: ControlLoopContext, sim: CarMakerSimStatus,
@@ -290,6 +324,11 @@ class StateMachine:
         if not context.sim.is_active or sim < CarMakerSimStatus.INIT_DONE:
             return ReEngageRejection.SIM_LOST
 
+        # Release check (no grace period): the steering write is released, so
+        # the target is the real simulator demand. Only active in FULL_RANGE.
+        if self._release_active and self._angle_error_too_large(context):
+            return ReEngageRejection.ANGLE_TOO_LARGE
+
         # Grace-period protected:
         in_grace = self._re_engage_grace_counter <= self._re_engage_grace_cycles
         if in_grace:
@@ -299,9 +338,8 @@ class StateMachine:
             return ReEngageRejection.TAKEOVER
 
         # Angle check skipped in restricted modes (PID converges actively).
-        if self._target_mode == SteeringTargetMode.FULL_RANGE:
-            angle_error = abs(context.wheel.angle - context.sim.target_angle)
-            if angle_error > self._re_engage_max_angle_error:
-                return ReEngageRejection.ANGLE_TOO_LARGE
+        if (self._target_mode == SteeringTargetMode.FULL_RANGE
+                and self._angle_error_too_large(context)):
+            return ReEngageRejection.ANGLE_TOO_LARGE
 
         return ReEngageRejection.NONE

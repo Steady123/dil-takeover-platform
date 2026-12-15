@@ -20,6 +20,7 @@ from domain.algorithms.steering_feel.scheduled_steering_feel_model import (
 from domain.algorithms.takeover_detection.threshold_takeover_model import (
     ThresholdTakeoverModel,
 )
+from domain.orchestration.re_engage_setpoint_trajectory import ReEngageSetpointTrajectory
 from domain.orchestration.steering_orchestrator import SteeringOrchestrator
 
 # Same toggle-button mapping pattern as test_re_engage.py
@@ -43,6 +44,8 @@ def _build_orchestrator(ramp_time_s: float = 1.0) -> SteeringOrchestrator:
         steering_feel_strategy=ScheduledSteeringFeelModel(cfg=ScheduledSteeringFeelConfig()),
         blending=BlendingConfig(
             re_engage_setpoint_ramp_time_s=ramp_time_s,
+            # Short test ramps exceed any realistic cap; the cap has its own tests.
+            re_engage_setpoint_max_slew_deg_s=0.0,
         ),
         re_engage=ReEngageConfig(
             validation_cycles=200,  # long enough to observe the full ramp
@@ -211,6 +214,7 @@ class TestReEngageSetpointTrajectory:
                 max_angle_error_deg=180.0,
                 max_wheel_center_deviation_deg=9999.0,  # not under test here
                 grace_cycles=0,
+                release_check_cycles=0,  # promotion right after validation
             ),
             dwell=StateDwellConfig(
                 min_override_dwell_cycles=0,
@@ -277,3 +281,142 @@ class TestReEngageSetpointTrajectory:
         # Trajectory must have been cleared so a future RE_ENGAGING
         # captures a fresh handover angle.
         assert router.re_engage_trajectory.active is False
+
+
+# =================================================================
+# Slew cap: bounded setpoint rate even when the goal jumps late
+# =================================================================
+
+_DT = 0.01
+
+
+def _unit_ctx(wheel_angle: float) -> ControlLoopContext:
+    """Context with a fixed dt and the wheel held at ``wheel_angle`` (deg)."""
+    ctx = ControlLoopContext()
+    ctx.dt = _DT
+    ctx.wheel.angle = wheel_angle
+    return ctx
+
+
+def _tick(
+    trajectory: ReEngageSetpointTrajectory,
+    ctx: ControlLoopContext,
+    goal_deg: float,
+    state: SystemState = SystemState.AUTOMATED_DRIVING,
+    *,
+    preview_only: bool = False,
+) -> tuple[float, float]:
+    """Feed one live goal sample and return the shaped (angle, velocity)."""
+    ctx.sim.effective_target_angle = goal_deg
+    ctx.sim.effective_target_velocity = 0.0
+    trajectory.apply(state, ctx, preview_only=preview_only)
+    return ctx.sim.effective_target_angle, ctx.sim.effective_target_velocity
+
+
+def _activate_on_echo(
+    trajectory: ReEngageSetpointTrajectory, ctx: ControlLoopContext, echo_cycles: int = 20,
+) -> None:
+    """Enter RE_ENGAGING while the goal only echoes the wheel (CarMaker DVA write)."""
+    _tick(trajectory, ctx, ctx.wheel.angle, SystemState.MANUAL_DRIVING)
+    for _ in range(echo_cycles):
+        _tick(trajectory, ctx, ctx.wheel.angle, SystemState.RE_ENGAGING)
+    assert trajectory.active
+
+
+class TestReEngageSetpointSlewCap:
+    """``max_slew_deg_s`` bounds the setpoint rate regardless of the goal."""
+
+    def test_goal_jump_after_release_is_rate_limited(self):
+        """A late goal jump (DVA release) moves the setpoint at most max_slew per second."""
+        trajectory = ReEngageSetpointTrajectory(ramp_time_s=1.2, max_slew_deg_s=60.0)
+        ctx = _unit_ctx(wheel_angle=20.0)
+        _activate_on_echo(trajectory, ctx)
+
+        prev_angle = ctx.sim.effective_target_angle
+        max_step_deg = 0.0
+        max_abs_velocity = 0.0
+        for _ in range(400):
+            angle, velocity = _tick(trajectory, ctx, goal_deg=-120.0)
+            max_step_deg = max(max_step_deg, abs(angle - prev_angle))
+            max_abs_velocity = max(max_abs_velocity, abs(velocity))
+            prev_angle = angle
+
+        assert max_step_deg <= 60.0 * _DT + 1e-9
+        assert max_abs_velocity <= 60.0 + 1e-9
+
+    def test_rate_limited_velocity_matches_applied_slew(self):
+        """While the cap binds, the velocity feed-forward equals the applied slew rate."""
+        trajectory = ReEngageSetpointTrajectory(ramp_time_s=1.2, max_slew_deg_s=60.0)
+        ctx = _unit_ctx(wheel_angle=20.0)
+        _activate_on_echo(trajectory, ctx)
+
+        for _ in range(50):
+            _, velocity = _tick(trajectory, ctx, goal_deg=-120.0)
+
+        assert velocity == pytest.approx(-60.0)
+
+    def test_rate_limited_setpoint_still_reaches_goal(self):
+        """The capped setpoint converges to the live goal and then hands over."""
+        trajectory = ReEngageSetpointTrajectory(ramp_time_s=1.2, max_slew_deg_s=60.0)
+        ctx = _unit_ctx(wheel_angle=20.0)
+        _activate_on_echo(trajectory, ctx)
+
+        # 140 deg at 60 deg/s needs ~2.33 s; give it 3 s.
+        for _ in range(300):
+            angle, velocity = _tick(trajectory, ctx, goal_deg=-120.0)
+
+        assert angle == pytest.approx(-120.0, abs=1e-6)
+        assert velocity == pytest.approx(0.0, abs=1e-6)
+        assert trajectory.active is False
+
+    def test_nominal_ramp_is_unchanged_by_cap(self):
+        """45 deg over 1.2 s peaks at ~56 deg/s, so a 60 deg/s cap must not bind."""
+        capped = ReEngageSetpointTrajectory(ramp_time_s=1.2, max_slew_deg_s=60.0)
+        uncapped = ReEngageSetpointTrajectory(ramp_time_s=1.2, max_slew_deg_s=0.0)
+        ctx_capped = _unit_ctx(wheel_angle=45.0)
+        ctx_uncapped = _unit_ctx(wheel_angle=45.0)
+        _tick(capped, ctx_capped, 0.0, SystemState.MANUAL_DRIVING)
+        _tick(uncapped, ctx_uncapped, 0.0, SystemState.MANUAL_DRIVING)
+
+        for i in range(150):
+            state = SystemState.RE_ENGAGING if i < 20 else SystemState.AUTOMATED_DRIVING
+            a_capped, v_capped = _tick(capped, ctx_capped, 0.0, state)
+            a_uncapped, v_uncapped = _tick(uncapped, ctx_uncapped, 0.0, state)
+            assert a_capped == pytest.approx(a_uncapped, abs=1e-9)
+            assert v_capped == pytest.approx(v_uncapped, abs=1e-9)
+
+    def test_zero_cap_keeps_fixed_time_ramp(self):
+        """max_slew_deg_s=0 disables the cap: the late jump is followed within ramp_time_s."""
+        trajectory = ReEngageSetpointTrajectory(ramp_time_s=1.2, max_slew_deg_s=0.0)
+        ctx = _unit_ctx(wheel_angle=20.0)
+        _activate_on_echo(trajectory, ctx)
+
+        prev_angle = ctx.sim.effective_target_angle
+        angle, _ = _tick(trajectory, ctx, goal_deg=-120.0)
+
+        assert abs(angle - prev_angle) > 60.0 * _DT
+
+    def test_preview_respects_cap_and_is_idempotent(self):
+        """Pass-1 preview shows the capped setpoint and leaves the state untouched."""
+        trajectory = ReEngageSetpointTrajectory(ramp_time_s=1.2, max_slew_deg_s=60.0)
+        ctx = _unit_ctx(wheel_angle=20.0)
+        _activate_on_echo(trajectory, ctx)
+        last_live_angle = ctx.sim.effective_target_angle
+
+        previews = [_tick(trajectory, ctx, -120.0, preview_only=True)[0] for _ in range(3)]
+
+        assert previews[0] == previews[1] == previews[2]
+        assert abs(previews[0] - last_live_angle) <= 60.0 * _DT + 1e-9
+        live_angle, _ = _tick(trajectory, ctx, goal_deg=-120.0)
+        assert abs(live_angle - last_live_angle) <= 60.0 * _DT + 1e-9
+
+    def test_default_blending_config_enables_cap(self):
+        """The orchestrator wires the default 60 deg/s cap into the trajectory."""
+        router = SteeringOrchestrator(
+            takeover_strategy=None,
+            auto_control_strategy=None,
+            steering_feel_strategy=None,
+            blending=BlendingConfig(),
+        )
+        assert BlendingConfig().re_engage_setpoint_max_slew_deg_s == pytest.approx(60.0)
+        assert router.re_engage_trajectory.max_slew_deg_s == pytest.approx(60.0)

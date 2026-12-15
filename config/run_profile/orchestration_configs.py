@@ -19,6 +19,9 @@ class BlendingConfig:
 
     # Re-engage setpoint S-curve (0.0 = disabled, uses live target directly).
     re_engage_setpoint_ramp_time_s: float = 1.2
+    # Rate cap on the re-engage setpoint (deg/s). 0.0 = no cap. Only active
+    # while the S-curve is enabled (re_engage_setpoint_ramp_time_s > 0).
+    re_engage_setpoint_max_slew_deg_s: float = 60.0
 
     # AUTO -> MANUAL adaptive slew cap (deg/s). 0.0 = use fixed blend time.
     auto_to_manual_max_slew_deg_s: float = 60.0
@@ -32,6 +35,9 @@ class ReEngageConfig:
     max_wheel_center_deviation_deg: float = 45.0  # max abs wheel angle from centre
     # Grace period: takeover/angle checks ignored while PID builds torque.
     grace_cycles: int = 100                       # 1.0 s at reference rate. 0 = disabled.
+    # Release check after validation (FULL_RANGE only): steering write released,
+    # angle check against the real simulator target without grace. 0 = disabled.
+    release_check_cycles: int = 20                # 0.2 s at reference rate
 
 
 @dataclass

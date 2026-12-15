@@ -295,6 +295,7 @@ What happens between automated and manual driving. The states are described in
 | `auto_to_manual_max_slew_deg_s` | float | `60.0` | deg/s | Extends that fade when the angle difference is large, so that the average change is at most this fast; 0 turns this off |
 | `steering_manual_to_re_engage_blend_time_s` | float | `0.0` | s | Fade of the vehicle steering angle from manual to automated |
 | `re_engage_setpoint_ramp_time_s` | float | `1.2` | s | Time to move the wheel target from the current wheel angle to the simulator target when re-engaging; 0 turns the ramp off |
+| `re_engage_setpoint_max_slew_deg_s` | float | `60.0` | deg/s | Largest speed of the wheel target during this ramp. If the simulator target is still far away after the ramp time, the target keeps moving at this speed until it has caught up; 0 turns the limit off. No effect if the ramp is off |
 | `steering_blend_time_s` | float | `0.0` | s | No effect: the two direction-specific fields always take precedence |
 
 #### `transitions.re_engage`
@@ -303,10 +304,11 @@ Conditions for switching back to automated driving.
 
 | Field | Type | Default | Unit | Meaning |
 |---|---|---|---|---|
-| `validation_cycles` | int | `20` | cycles | Duration of the `RE_ENGAGING` state |
+| `validation_cycles` | int | `20` | cycles | Duration of the first part of the `RE_ENGAGING` state |
+| `release_check_cycles` | int | `20` | cycles | Duration of the [release check](../../docs/state_machine.md#release-check) at the end of `RE_ENGAGING`; `FULL_RANGE` only, 0 turns it off |
 | `max_angle_error_deg` | float | `45.0` | deg | Largest allowed difference between wheel and target; `FULL_RANGE` only |
 | `max_wheel_center_deviation_deg` | float | `45.0` | deg | Largest allowed wheel angle when the driver requests it |
-| `grace_cycles` | int | `100` | cycles | For this long after the start of `RE_ENGAGING`, a takeover or an angle error does not abort it. With the defaults this covers the whole state |
+| `grace_cycles` | int | `100` | cycles | For this long after the start of `RE_ENGAGING`, a takeover or an angle error does not abort it. With the defaults this covers the whole state. The release check is not affected |
 
 #### `transitions.dwell`
 

@@ -63,11 +63,21 @@ pass 3. The strategy reacts to a transition in the same cycle.
 **The preview must not change anything.** Both passes call
 `ReEngageSetpointTrajectory.apply()`. With `preview_only=True` it only writes the
 effective target and leaves its own state (`_elapsed_s`, `_active`, `_last_state`)
-untouched. Otherwise the ramp would run at double speed.
+untouched. Otherwise the ramp would run at double speed. The rate limit of the ramp
+(`re_engage_setpoint_max_slew_deg_s`) also reads its last value in the preview but does
+not update it.
 `tests/domain/test_orchestration_flow.py` checks this.
 
 With `re_engage_setpoint_ramp_time_s = 0.0` the trajectory is disabled and passes 1
 and 3 leave the mapped target unchanged. The default is 1.2 s.
+
+## Steering command during the release check
+
+In `RE_ENGAGING` the platform sends the effective target as steering angle to the
+simulator. During the [release check](state_machine.md#release-check) at the end of this
+state it sends no steering command. `_get_raw_strategy_command()` reads
+`StateMachine.re_engage_steering_released` for this. The state machine sets the value in
+pass 2, so the command always matches the phase chosen in the same cycle.
 
 ## Fault-injection hooks
 

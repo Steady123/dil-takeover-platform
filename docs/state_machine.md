@@ -25,7 +25,7 @@ stateDiagram-v2
     AUTOMATED_DRIVING --> DRIVER_OVERRIDE : HARD takeover or toggle button
     DRIVER_OVERRIDE --> MANUAL_DRIVING : next cycle, or after the override dwell
     MANUAL_DRIVING --> RE_ENGAGING : toggle button and preconditions OK
-    RE_ENGAGING --> AUTOMATED_DRIVING : validation finished
+    RE_ENGAGING --> AUTOMATED_DRIVING : validation and release check finished
     RE_ENGAGING --> MANUAL_DRIVING : aborted
 ```
 
@@ -50,7 +50,7 @@ conditions, including `PAUSED` (-8), as negative values.
 | `AUTOMATED_DRIVING` | Automation steers; the wheel follows the target angle | `auto_control_strategy` (PID) | none: the CarMaker driver model steers the vehicle (exception: an active `ANGLE_OFFSET` fault injection) | none, except the soft-accel share (see below) |
 | `DRIVER_OVERRIDE` | Short transition state right after a takeover | `steering_feel_strategy` | wheel angle, start of the steering blend | driver pedals |
 | `MANUAL_DRIVING` | Driver steers | `steering_feel_strategy` | wheel angle | driver pedals |
-| `RE_ENGAGING` | Hand-back to the automation is being checked | `auto_control_strategy` (PID) | effective target angle | none |
+| `RE_ENGAGING` | Hand-back to the automation is being checked | `auto_control_strategy` (PID) | effective target angle; none during the [release check](#release-check) | none |
 | `FAULT` | Safety shutdown; no way back without a restart | none, torque 0 (see [torque transitions](#blending-and-torque-transitions)) | none | none |
 
 "None" means the platform releases the channel and the simulator's own driver
@@ -83,7 +83,7 @@ decides ends the evaluation, so there is at most **one** transition per cycle.
 | 8 | `AUTOMATED_DRIVING` | toggle button pressed | `DRIVER_OVERRIDE` |
 | 9 | `MANUAL_DRIVING` | toggle button pressed and all [preconditions](#re-engage-flow) OK | `RE_ENGAGING` |
 | 10 | `RE_ENGAGING` | abort condition | `MANUAL_DRIVING` |
-| 11 | `RE_ENGAGING` | `validation_cycles` cycles done | `AUTOMATED_DRIVING` |
+| 11 | `RE_ENGAGING` | `validation_cycles` cycles done, in `FULL_RANGE` also `release_check_cycles` cycles | `AUTOMATED_DRIVING` |
 
 `FAULT` is final. After `stuck_fault_max_cycles` (500, 5 s) in `FAULT` the watchdog
 requests a shutdown and the control loop ends.
@@ -131,19 +131,24 @@ the brake is still pressed. Consequences:
 ### Hand-back
 
 The toggle button is pressed in `MANUAL_DRIVING` at time 0 and the preconditions are OK.
+The times apply to `FULL_RANGE`. The restricted modes have no release check: the second
+row does not apply, and all later times are 0.2 s earlier.
 
 | Window | State | Driver steering and pedals | Toggle button | Emergency stop |
 |---|---|---|---|---|
-| 0 to 0.2 s | `RE_ENGAGING` | detected, but ignored by the state machine (`grace_cycles`) | ignored | `FAULT` |
-| 0.2 to 1.2 s | `AUTOMATED_DRIVING`, detector startup grace | **not detected** (`startup_grace_cycles`) | back to manual | `FAULT` |
-| from 1.2 s | `AUTOMATED_DRIVING` | detected; a takeover needs 100 ms, so the earliest one is at about 1.3 s | back to manual | `FAULT` |
+| 0 to 0.2 s | `RE_ENGAGING`, validation | detected, but ignored by the state machine (`grace_cycles`) | ignored | `FAULT` |
+| 0.2 to 0.4 s | `RE_ENGAGING`, release check | as above; but a wheel too far from the simulator target leads back to manual | ignored | `FAULT` |
+| 0.4 to 1.4 s | `AUTOMATED_DRIVING`, detector startup grace | **not detected** (`startup_grace_cycles`) | back to manual | `FAULT` |
+| from 1.4 s | `AUTOMATED_DRIVING` | detected; a takeover needs 100 ms, so the earliest one is at about 1.5 s | back to manual | `FAULT` |
 
 During the first 1.2 s the PID target also moves from the wheel angle to the real
 target along an S-curve (`re_engage_setpoint_ramp_time_s`). The ramp starts with
-`RE_ENGAGING` and continues in `AUTOMATED_DRIVING`.
+`RE_ENGAGING` and continues in `AUTOMATED_DRIVING`. The PID target moves by at most
+60 deg/s (`re_engage_setpoint_max_slew_deg_s`), so the ramp takes longer if the real
+target is far away.
 
-So within about 1.3 s after the button press, steering or braking does not bring
-the driver back to manual control. The toggle button does, from 0.2 s on. The
+So within about 1.5 s after the button press, a takeover by steering or braking is not
+possible. The toggle button works from 0.4 s on. The
 first second after the start of a simulation (`INIT` -> `AUTOMATED_DRIVING`) has the
 same startup grace. What this means for the watchdog is described in
 [`safety.md`](safety.md#known-limitations).
@@ -168,26 +173,48 @@ The checks run in this order. A failed check keeps the system in
 
 Every cycle in `RE_ENGAGING` increments both counters:
 
-- **Validation counter:** at `validation_cycles` the state changes to
-  `AUTOMATED_DRIVING`. `re_engage_progress` rises from 0.0 to 1.0.
+- **Validation counter:** at `validation_cycles` the release check starts, or the state
+  changes to `AUTOMATED_DRIVING` if there is none. `re_engage_progress` rises from 0.0 to
+  1.0 over both parts.
 - **Grace counter:** while it is `<= grace_cycles`, the takeover and angle aborts are
   skipped. If a takeover is detected meanwhile, `takeover_suppressed_by_grace` is set.
 
 The grace period is not a phase *before* the validation. The abort checks are only
-evaluated in the cycles from `grace_cycles + 1` to `validation_cycles`. **With the
-defaults (grace 100, validation 20) there are no such cycles**, so only a lost
-simulator can abort the re-engage.
+evaluated from cycle `grace_cycles + 1` on. **With the defaults (grace 100, validation
+20, release check 20) there are no such cycles**, so only a lost simulator or the
+release check can abort the re-engage.
 
 | Abort condition in `RE_ENGAGING` | Reason | Evaluated |
 |---|---|---|
 | `sim.is_active` is False while `sim.status` is still ready (stale data) | `SIM_LOST` | always |
 | `takeover_detected` | `TAKEOVER` | after the grace period |
-| `abs(wheel.angle - sim.target_angle) > max_angle_error_deg`, `FULL_RANGE` only | `ANGLE_TOO_LARGE` | after the grace period |
+| `abs(wheel.angle - sim.target_angle) > max_angle_error_deg`, `FULL_RANGE` only | `ANGLE_TOO_LARGE` | after the grace period, and always during the release check |
 
 An emergency stop during `RE_ENGAGING` leads to `FAULT`, and a simulator that is no
 longer ready leads to `IDLE`, because both handlers have a higher priority. The
 enum value `ReEngageRejection.EMERGENCY` is therefore not reached in normal
 operation.
+
+### Release check
+
+CarMaker uses the same quantity, `DM.Steer.Ang`, for reading and writing the steering
+angle. While the platform writes it, in `MANUAL_DRIVING` and during the validation,
+`sim.target_angle` only repeats the platform's own command. The angle check at the
+button press therefore compares the wheel with itself. The angle that the CarMaker
+driver model really wants appears only when the platform stops writing.
+
+For this reason the platform stops writing the steering angle after the validation, for
+`release_check_cycles` cycles, and stays in `RE_ENGAGING`. If
+`abs(wheel.angle - sim.target_angle)` exceeds `max_angle_error_deg` in this time, the
+re-engage is aborted with `ANGLE_TOO_LARGE`. The grace period does not apply.
+
+- The check runs in `FULL_RANGE` only, because the other modes do not compare these
+  angles. `release_check_cycles = 0` turns it off.
+- The driver model steers the simulated vehicle during the check. An abort therefore
+  cannot prevent a short steering movement of the vehicle. The steering blend then leads
+  the vehicle back to the wheel angle.
+- If the target jumps later, the rate limit of the PID target keeps the wheel from
+  following abruptly.
 
 ### Parameters
 
@@ -195,7 +222,8 @@ JSON path: `transitions.re_engage` and `transitions.dwell`.
 
 | Parameter | Dataclass | Default | Meaning |
 |---|---|---|---|
-| `validation_cycles` | `ReEngageConfig` | 20 | Length of `RE_ENGAGING` |
+| `validation_cycles` | `ReEngageConfig` | 20 | Length of the validation |
+| `release_check_cycles` | `ReEngageConfig` | 20 | Length of the release check, `FULL_RANGE` only; 0 turns it off |
 | `grace_cycles` | `ReEngageConfig` | 100 | Cycles in `RE_ENGAGING` without takeover and angle aborts |
 | `max_angle_error_deg` | `ReEngageConfig` | 45.0 deg | Largest allowed wheel-to-target difference, `FULL_RANGE` only |
 | `max_wheel_center_deviation_deg` | `ReEngageConfig` | 45.0 deg | Largest allowed wheel angle from centre, all modes, entry only |
@@ -216,7 +244,7 @@ at the wheel, `SteeringBlender` on the steering angle sent to the simulator.
 |---|---|---|
 | `AUTOMATED_DRIVING` -> `DRIVER_OVERRIDE` -> `MANUAL_DRIVING` (takeover, toggle button) | linear from the last output to the new strategy output over `torque_blend_time_s` | the blend below starts in `DRIVER_OVERRIDE`, but the change to `MANUAL_DRIVING` **cancels** it; the command then jumps to the wheel angle |
 | `RE_ENGAGING` -> `MANUAL_DRIVING` (abort) | same | linear from `sim.target_angle` to the wheel angle over `steering_auto_to_manual_blend_time_s`, or longer if the slew cap requires it |
-| `MANUAL_DRIVING` -> `RE_ENGAGING` | same | no blend by default (`steering_manual_to_re_engage_blend_time_s` is 0.0); the command follows the S-curve target, which starts at the wheel angle |
+| `MANUAL_DRIVING` -> `RE_ENGAGING` | same | no blend by default (`steering_manual_to_re_engage_blend_time_s` is 0.0); the command follows the S-curve target, which starts at the wheel angle, and ends with the release check |
 | `RE_ENGAGING` -> `AUTOMATED_DRIVING` | same | command ends; the simulator's driver model steers the vehicle again |
 | Any driving state -> `IDLE` | fades to 0 over `torque_blend_time_s` | command ends in the same cycle |
 | Any -> `FAULT`, watchdog fault | **0 immediately**, in the cycle in which the fault is detected | command ends one cycle later |
@@ -249,6 +277,7 @@ JSON path: `transitions.blending` and `transitions.takeover_vibration`.
 | `auto_to_manual_max_slew_deg_s` | `BlendingConfig` | 60.0 deg/s | Slew cap for that blend; 0.0 disables the cap |
 | `steering_manual_to_re_engage_blend_time_s` | `BlendingConfig` | 0.0 s | Steering blend, manual -> `RE_ENGAGING` |
 | `re_engage_setpoint_ramp_time_s` | `BlendingConfig` | 1.2 s | S-curve of the PID target after a re-engage; 0.0 disables it |
+| `re_engage_setpoint_max_slew_deg_s` | `BlendingConfig` | 60.0 deg/s | Rate limit of the PID target during the S-curve; 0.0 disables the limit |
 | `steering_blend_time_s` | `BlendingConfig` | 0.0 s | No effect: the two direction-specific times always replace it |
 | `enabled` | `TakeoverVibrationConfig` | `True` | Vibration cue on `AUTOMATED_DRIVING` -> `DRIVER_OVERRIDE` |
 | `duration_ms` | `TakeoverVibrationConfig` | 700 ms | Length of the cue |
@@ -266,7 +295,7 @@ modes; the differences are:
 | State | `FULL_RANGE` | `NO_MOVEMENT` | `MINOR_MOVEMENT` |
 |---|---|---|---|
 | `AUTOMATED_DRIVING` | wheel follows the full target angle | wheel held at 0 deg | wheel follows the target within the angle limit |
-| `RE_ENGAGING` | centre check and angle check | centre check only | centre check only |
+| `RE_ENGAGING` | centre check, angle check and release check | centre check only | centre check only |
 | automated -> manual | wheel and vehicle angle normally agree | vehicle angle can differ a lot from the wheel angle, so the step in the steering command can be large | as `NO_MOVEMENT` |
 | all others | no difference | no difference | no difference |
 

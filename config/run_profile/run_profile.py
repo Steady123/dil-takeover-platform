@@ -99,6 +99,7 @@ class RunProfile:
                 self.re_engage,
                 validation_cycles=cycle_count(self.re_engage.validation_cycles),
                 grace_cycles=cycle_count(self.re_engage.grace_cycles),
+                release_check_cycles=cycle_count(self.re_engage.release_check_cycles),
             ),
             dwell=replace(
                 self.dwell,

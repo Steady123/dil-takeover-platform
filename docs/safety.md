@@ -141,9 +141,10 @@ These are properties of the current code with the default profile. Keep them in 
 when you design an experiment or interpret its data.
 
 1. **A takeover during `RE_ENGAGING` does not abort the hand-back.** `grace_cycles` (100)
-   is larger than `validation_cycles` (20), so `RE_ENGAGING` ends before the `TAKEOVER`
-   and `ANGLE_TOO_LARGE` aborts are evaluated. See the
-   [timeline](state_machine.md#hand-back).
+   is larger than `validation_cycles` plus `release_check_cycles` (20 + 20), so
+   `RE_ENGAGING` ends before the `TAKEOVER` abort is evaluated. The
+   [release check](state_machine.md#release-check) only compares the wheel angle with the
+   simulator target. See the [timeline](state_machine.md#hand-back).
 
 2. **A driver who intervenes in the first second of `AUTOMATED_DRIVING` can cause a
    `FAULT`.** This applies after the start and after every hand-back. During

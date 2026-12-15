@@ -96,13 +96,15 @@
       "steering_auto_to_manual_blend_time_s": 1.0,
       "steering_manual_to_re_engage_blend_time_s": 0.0,
       "re_engage_setpoint_ramp_time_s": 1.2,
+      "re_engage_setpoint_max_slew_deg_s": 60.0,
       "auto_to_manual_max_slew_deg_s": 60.0
     },
     "re_engage": {
       "validation_cycles": 20,
       "max_angle_error_deg": 45.0,
       "max_wheel_center_deviation_deg": 45.0,
-      "grace_cycles": 100
+      "grace_cycles": 100,
+      "release_check_cycles": 20
     },
     "dwell": {
       "min_override_dwell_cycles": 0,

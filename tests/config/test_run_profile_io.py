@@ -141,6 +141,28 @@ def test_profile_from_mapping_loads_takeover_vibration() -> None:
     assert profile.takeover_vibration.amplitude == 6000
 
 
+def test_profile_from_mapping_loads_re_engage_safeguards() -> None:
+    profile = profile_from_mapping(
+        {
+            "transitions": {
+                "blending": {"re_engage_setpoint_max_slew_deg_s": 30.0},
+                "re_engage": {"release_check_cycles": 0},
+            }
+        }
+    )
+
+    assert profile.blending.re_engage_setpoint_max_slew_deg_s == pytest.approx(30.0)
+    assert profile.re_engage.release_check_cycles == 0
+
+
+def test_profiles_without_re_engage_safeguards_get_enabled_defaults() -> None:
+    """Older profiles (e.g. the study profiles) lack the fields and get the safe defaults."""
+    profile = profile_from_mapping({"transitions": {"re_engage": {"grace_cycles": 100}}})
+
+    assert profile.blending.re_engage_setpoint_max_slew_deg_s == pytest.approx(60.0)
+    assert profile.re_engage.release_check_cycles == 20
+
+
 def test_load_profile_from_json_file(tmp_path: Path) -> None:
     path = tmp_path / "profile.json"
     path.write_text(json.dumps({"telemetry": {"file": "runs/manual.csv"}}), encoding="utf-8")
