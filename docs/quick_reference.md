@@ -1,232 +1,146 @@
 # Quick reference
 
-Compact operational reference for the steer-by-wire research platform. This
-file is intentionally short; use the linked documents for full explanations.
+For lookup while working. All commands assume an active `.venv` and the repository
+root as the working directory (see the [root README](../README.md#install)).
 
-Deep references:
-
-- [README.md](../README.md)
-- [docs/handbook.md](handbook.md)
-- [tools/README.md](../tools/README.md)
-- [config/run_profile/README.md](../config/run_profile/README.md)
-- [docs/state_machine.md](state_machine.md)
-- [docs/safety.md](safety.md)
-- [docs/extending.md](extending.md)
-
-## 1. Fast start
-
-Python steer-by-wire platform for Fanatec / SDL2-compatible wheels, physical or
-mock pedals, mock simulation, and IPG CarMaker integration.
-
-| Layer | Purpose |
-|---|---|
-| `config/` | Hardware constants, CarMaker quantities, `RunProfile` |
-| `domain/` | Control algorithms, state orchestration, core DTOs |
-| `infrastructure/` | Hardware, simulator, safety, telemetry adapters |
-| `application/` | Composition root and configurable-frequency control loop |
-| `tools/` | Offline analysis, plots, hardware discovery |
-
-Requirements:
-
-- Python 3.11
-- `pip`
-- Optional hardware: SDL2-compatible wheel / pedals
-- Optional simulator: IPG CarMaker + `pycarmaker`
-
-Common editable install:
-
-```bash
-python3.11 -m pip install -e ".[dev,hardware,audio,plotting]"
-```
-
-Windows:
-
-```bat
-py -3.11 -m pip install -e ".[dev,hardware,audio,plotting]"
-setup.bat
-.venv\Scripts\activate
-```
-
-Hardware-free smoke run:
-
-```bash
-python main.py
-```
-
-## 2. Main commands
+## Run
 
 | Command | Use |
 |---|---|
-| `python main.py` | Run with the default `RunProfile` (hardware-free mock wheel + mock simulator). |
-| `python main.py --dump-default-profile > my_profile.json` | Print a full JSON `RunProfile` template. |
-| `python main.py --profile my_profile.json` | Run with a JSON profile overlay. Omitted fields keep defaults. |
-| `python main.py --profile my_profile.json --participant P01 --condition with_warning` | Run with study metadata labels written to `run_metadata.json`. |
-| `dil-takeover-platform --profile my_profile.json` | Same entry point after an editable/package install. |
+| `python main.py` | Run with mock wheel and mock simulator |
+| `python main.py --profile my_profile.json` | Run with a profile |
+| `python main.py --profile my_profile.json --participant P01 --condition with_warning` | Also store two free-text labels in `run_metadata.json` |
+| `python main.py --dump-default-profile` | Print all profile fields with their defaults |
 
-## 3. Profiles
+Stop with **Ctrl+C**. Closing the window loses the data that is not yet written.
 
-`RunProfile` is the session-level configuration. Prefer profile JSON overlays
-over editing `main.py` for routine experiments.
+`dil-takeover-platform` is an installed command with the same options as
+`python main.py`.
 
-| Field | Purpose |
+To save the default profile to a file, use the Windows command prompt (`cmd`) or a
+Linux or macOS shell:
+
+```bash
+python main.py --dump-default-profile > my_profile.json
+```
+
+In Windows PowerShell 5.1, put it into `cmd`, because `>` writes UTF-16 there:
+
+```powershell
+cmd /c "python main.py --dump-default-profile > my_profile.json"
+```
+
+## Profile fields
+
+The most used fields. Full list with defaults:
+[`../config/run_profile/README.md`](../config/run_profile/README.md). Misspelled or
+unknown fields stop the program with `unknown field`.
+
+| JSON path | Values or meaning |
 |---|---|
-| `wheel` | `MOCK` or `SDL2` |
-| `simulator` | `MOCK` or `CARMAKER` |
+| `wheel` | `MOCK`, `SDL2` |
+| `simulator` | `MOCK`, `CARMAKER` |
+| `hardware.setup` | `DRIVING_SIMULATOR_HM`, `CSL_DD_SETUP` |
 | `orchestrator.target_mode` | `FULL_RANGE`, `NO_MOVEMENT`, `MINOR_MOVEMENT` |
-| `pid` | Autonomous steering PID parameters |
-| `takeover` | Driver takeover thresholds |
-| `watchdog` | Safety watchdog thresholds and counters |
-| `telemetry_file` | Default run directory marker or explicit CSV path |
+| `orchestrator.post_init_state` | `AUTOMATED_DRIVING`, `MANUAL_DRIVING` |
+| `algorithms.auto_control.pid` | PID parameters |
+| `algorithms.steering_feel.scheduled` | Steering-feel parameters |
+| `algorithms.takeover.threshold` | Takeover thresholds |
+| `simulators.mock` | Maneuver of the mock simulator: `SINE`, `STEP`, `CURVE`, `LANE_CHANGE` |
+| `simulators.carmaker_adapter.testrun_name` | CarMaker TestRun to load, see [`carmaker_testrun_selection.md`](carmaker_testrun_selection.md) |
+| `fault_injection.steering` | Injected steering fault or takeover |
+| `safety.watchdog` | Watchdog limits |
+| `telemetry.file` | Leave the default to get a run directory |
+| `display.mode` | `CONSOLE`, `CLUSTER`, `BOTH`, `NONE` |
 
-Full reference: [config/run_profile/README.md](../config/run_profile/README.md)
-
-CarMaker TestRun auto-start profile fields (`simulators.carmaker_adapter.testrun_name`,
-`auto_start`, `auto_start_delay_s`) are documented in
-[docs/carmaker_testrun_selection.md](carmaker_testrun_selection.md).
-
-Ready-to-use overlays live in [`examples/`](../examples/README.md). Minimal mock
-profile:
+The dots stand for nested objects. `hardware.setup` is written as:
 
 ```json
 {
-  "wheel": "MOCK",
-  "simulator": "MOCK"
+  "hardware": {
+    "setup": "CSL_DD_SETUP"
+  }
 }
 ```
 
-## 4. Warn / no-warn profile toggles
+Warnings for an injected fault:
 
-For study conditions that differ by warning modality, map profile toggles as
-follows:
-
-| Warning modality | Profile toggle(s) |
+| Warning | Fields |
 |---|---|
-| Visual warning triangle | `fault_injection.steering.warning_triangle_enabled` (+ optional `warning_triangle_max_duration_s`) |
-| Seat-relay haptic cue | `fault_injection.steering.seat_relay_vibration.enabled` (+ seat-relay config) |
-| Audio warning cues | `audio_cues.enabled`, `audio_cues.fault_warning.enabled` (and optional `audio_cues.indicator.enabled`) |
+| Warning triangle | `fault_injection.steering.warning_triangle_enabled`; visible only with `display.mode` `CLUSTER` or `BOTH` |
+| Sound | `audio_cues.enabled` and `audio_cues.fault_warning.enabled` |
+| Seat vibration | `fault_injection.steering.seat_relay_vibration.enabled` and `.port` |
 
-Representative examples:
+## Hardware
 
-- [`examples/fault_injection/steering_fault_relay_quick_test.json`](../examples/fault_injection/steering_fault_relay_quick_test.json)
-- [`examples/profiles/carmaker_with_testrun_example.json`](../examples/profiles/carmaker_with_testrun_example.json)
-- Study profiles live under [`studies/`](../studies/README.md), one folder per study.
+The profile field `hardware.setup` selects the device setup:
 
-## 5. Hardware discovery
+| Setup | Wheel | Pedals |
+|---|---|---|
+| `DRIVING_SIMULATOR_HM` (default, driving-simulator rig of Hochschule Muenchen) | SDL2 device 2 | Separate, SDL2 device 0 |
+| `CSL_DD_SETUP` | SDL2 device 1 | Connected to the wheel base |
 
-Hardware constants live in
-[config/hardware_config.py](../config/hardware_config.py). Select the physical
-setup with `HardwareConfig.HARDWARE_SETUP`.
-
-| Setup | Meaning |
+| Command | Use |
 |---|---|
-| `DRIVING_SIMULATOR_HM` | Wheel on SDL2 device 2, pedals on device 0 |
-| `CSL_DD_SETUP` | Wheel on SDL2 device 1, pedals through wheel |
+| `python tools/hardware/discover_hardware.py` | List SDL2 devices, serial ports and network |
+| `python tools/hardware/discover_hardware.py --device 2 --duration 15` | Show live axes and buttons of device 2 for 15 s |
+| `python tools/hardware/discover_hardware.py --system-only --scan-pi` | Search for a Raspberry Pi in the network |
+| `python tools/hardware/relay_selftest.py --port COM3` | Switch the seat-relay channels one after the other |
 
-Discover connected SDL2 devices:
+Device numbers can change when a USB device is plugged in again. The numbers of each
+setup are in `_PEDAL_SETUPS` in `config/hardware_config.py`.
+
+## Run directory
+
+`runs/<YYYYmmdd_HHMMSS>__<wheel>_<sim>/`, named after the time of writing:
+
+| File | Contents |
+|---|---|
+| `telemetry.csv` | One row per control cycle, see [`telemetry_columns.md`](telemetry_columns.md) |
+| `events.csv` | State changes, takeovers, re-engage rejections, faults |
+| `profile.json` | Record of the settings; not usable with `--profile` |
+| `run_metadata.json` | Time, backends, loop frequency, schema versions, participant and condition |
+| `app.log` | Log messages from the moment of writing onward; earlier warnings appear only in the console |
+| `kpis.json` | Only after `compute_kpis` |
+| `plots/` | Only after `plot_run` |
+
+Each stop or pause of the simulation ends a segment; the next segment gets a new
+directory.
+
+## Analysis
+
+| Command | Use |
+|---|---|
+| `python -m tools.analysis.compute_kpis runs/<run-dir>/` | Write `kpis.json` |
+| `python -m tools.plots.plot_run runs/<run-dir>/ all` | Write all standard plots to `plots/` |
+| `python -m tools.plots.plot_run runs/<run-dir>/ takeover_sequence` | Write one plot; `--help` lists the names |
+| `python tools/plots/plot_general_view.py runs/<run-dir>/` | Open the overview in a window |
+| `python tools/plots/plot_general_view.py runs/<run-dir>/ --out runs/<run-dir>/plots/general_view.png` | Save the overview instead |
+| `python tools/plots/plot_tabbed.py runs/<run-dir>/` | Open all plots as tabs in one window |
+
+Without a run directory, most scripts `tools/plots/plot_*.py` use the newest run;
+`plot_run` and `plot_fault_response` always need one. All plots: [`../tools/README.md`](../tools/README.md).
+
+## Checks before a pull request
 
 ```bash
-python tools/hardware/discover_hardware.py
-python tools/hardware/discover_hardware.py --system-only
-python tools/hardware/discover_hardware.py --system-only --scan-pi
-python tools/hardware/discover_hardware.py --device 2 --duration 15
-python tools/hardware/discover_hardware.py --device 0 --duration 15
+python -m pytest
+python -m ruff check .
 ```
 
-Re-run discovery after unplugging/replugging USB devices because SDL2 device
-indices can change.
+More in [`../CONTRIBUTING.md`](../CONTRIBUTING.md).
 
-## 6. Runtime artefacts
+## Common problems
 
-Default runs create:
-
-```text
-runs/<YYYYmmdd_HHMMSS>__<wheel>_<sim>/
-```
-
-| File | Purpose |
+| Problem | What to do |
 |---|---|
-| `telemetry.csv` | Per-cycle control, simulator, wheel, and debug data |
-| `events.csv` | State changes, takeover, re-engage, safety events |
-| `kpis.json` | KPI summary, usually generated by `tools/analysis/compute_kpis.py` |
-| `profile.json` | Full `RunProfile` snapshot for the run |
-| `run_metadata.json` | Schema versions and flush policy |
-| `app.log` | Central application log |
-| `plots/*.png` | Optional generated plots |
-
-CarMaker run folders rotate on fresh session starts from `INIT`/`IDLE` into
-active driving after true-stop statuses. `PAUSED` resumes do not split runs.
-
-## 7. Safety and state-machine checks
-
-State machine:
-
-| State | Meaning |
-|---|---|
-| `INIT` | Startup wait state; no torque |
-| `IDLE` | Simulator stopped/paused; wait for readiness |
-| `AUTOMATED_DRIVING` | PID follows simulator target angle |
-| `DRIVER_OVERRIDE` | Driver takeover latched; steering feel active |
-| `MANUAL_DRIVING` | Driver controls simulator steering directly |
-| `RE_ENGAGING` | Validation phase before automated driving |
-| `FAULT` | Safety fault; torque forced to zero |
-
-Full reference: [docs/state_machine.md](state_machine.md)
-
-Three safety layers run every configured control cycle:
-
-| Layer | Effect |
-|---|---|
-| `ThresholdTakeoverModel` | Driver intervention -> `DRIVER_OVERRIDE` |
-| `SafetyWatchdog` | System faults -> `FAULT` |
-| `EMERGENCY_STOP` button | Immediate `FAULT` |
-
-Watchdog categories include sensor integrity, loop overrun, stale simulator,
-torque exceeded, torque at endstop, stall/entrapment, torque direction
-mismatch, runaway angle, and stuck in `FAULT`. Important invariant: driver
-takeover should latch before watchdog plausibility checks escalate normal
-intervention to `FAULT`.
-
-Full reference: [docs/safety.md](safety.md)
-
-## 8. KPI and plot commands
-
-```bash
-python -m tools.analysis.compute_kpis runs/<run-dir>/
-python tools/plots/plot_general_view.py runs/<run-dir>/ --out general_view.png
-python tools/plots/plot_steering_control.py runs/<run-dir>/ --out steering_control.png
-python tools/plots/plot_steering_feel.py runs/<run-dir>/ --out steering_feel.png
-python tools/plots/plot_kpi_dashboard.py runs/<run-dir>/ --out kpi_dashboard.png
-python tools/plots/plot_tabbed.py runs/<run-dir>/
-```
-
-Focused batch plots:
-
-```bash
-python -m tools.plots.plot_run runs/<run-dir>/ all
-python -m tools.plots.plot_run runs/<run-dir>/ autonomy_tracking
-python -m tools.plots.plot_run runs/<run-dir>/ takeover_sequence
-python -m tools.plots.plot_run runs/<run-dir>/ re_engage_sequence
-python -m tools.plots.plot_run runs/<run-dir>/ manual_feel_spectrum
-```
-
-Most interactive plotters also accept no argument and auto-pick the newest
-`runs/*/telemetry.csv`. Use `--out` on CI or remote machines without a display.
-
-Development commands:
-
-```bash
-pytest
-ruff check .
-interrogate -c pyproject.toml .
-codespell --toml pyproject.toml
-```
-
-## 9. Troubleshooting
-
-| Symptom | Action |
-|---|---|
-| SDL2 device index changed | Run `python tools/hardware/discover_hardware.py` and update `config/hardware_config.py`. |
-| No telemetry found | Run `python main.py` first, or pass a run directory / `telemetry.csv` path to the plotting tool explicitly. |
-| Profile load or build failure | Check JSON syntax, enum strings, and field names against [config/run_profile/README.md](../config/run_profile/README.md). |
-| CarMaker paused or stopped | The system falls back to `IDLE` and resumes when the simulator reports ready. |
-| Missing display on CI / remote machine | Use plotter `--out` paths for headless PNG export. |
+| `ModuleNotFoundError` at start | Activate `.venv`; check that `python --version` prints 3.11 |
+| `No module named 'pycarmaker'` | Install with `setup.bat`; needed only for `"simulator": "CARMAKER"` |
+| `Failed to build system` with CarMaker | Start CarMaker first; it must answer on `localhost`, TCP port 16660 (`config/carmaker_config.py`) |
+| `Failed to load run profile` | The message names the file and field. Check spelling and nesting. Save the file as UTF-8 without BOM. |
+| Platform stays in `INIT` | The simulation is not running. Start the TestRun in CarMaker. |
+| No run directory after a run | The program was killed, or the simulation never started. Cycles in `INIT` and `IDLE` are not recorded. |
+| Platform ends up in `FAULT` | The status line shows the reason between `!!`. Look it up in [`safety.md`](safety.md), then restart the program. |
+| Wrong device or no pedals | Run `discover_hardware.py`, compare with `hardware.setup` and `_PEDAL_SETUPS` |
+| `Seat relay init failed` | Check the cable and `seat_relay_vibration.port`, or disable the relay in the profile |
+| Plot window does not open | Use `--out` to save a PNG |

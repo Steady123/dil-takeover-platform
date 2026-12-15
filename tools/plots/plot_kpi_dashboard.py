@@ -11,7 +11,6 @@ import statistics
 import sys
 from collections import deque
 from pathlib import Path
-from typing import Any
 
 import matplotlib.pyplot as plt
 from matplotlib.patches import Patch
@@ -19,7 +18,7 @@ from matplotlib.ticker import MaxNLocator
 
 sys.path.append(str(Path(__file__).resolve().parents[2]))
 
-from tools._data_helpers import read_csv_rows  # noqa: E402
+from tools._data_helpers import manual_phase_durations, read_csv_rows  # noqa: E402
 from tools._run_paths import TelemetryNotFoundError, resolve_telemetry_csv  # noqa: E402
 from tools.plots._common import (  # noqa: E402
     INACTIVE_STATES,
@@ -232,16 +231,7 @@ def _panel_takeover(ax, events: list[dict]) -> None:
         reason = ev.get("details") or "UNKNOWN"
         reason_counts[reason] = reason_counts.get(reason, 0) + 1
 
-    durations: list[float] = []
-    pending: float | None = None
-    for ev in events:
-        kind = ev.get("kind")
-        t = _safe_float_or_none(ev.get("time"))
-        if kind == "takeover_start" and t is not None:
-            pending = t
-        elif kind == "takeover_end" and pending is not None and t is not None:
-            durations.append(t - pending)
-            pending = None
+    durations, unfinished = manual_phase_durations(events)
 
     reasons = sorted(reason_counts.keys())
     counts = [reason_counts[r] for r in reasons]
@@ -257,7 +247,9 @@ def _panel_takeover(ax, events: list[dict]) -> None:
     summary = f"total: {len(starts)}"
     if durations:
         mean_d = sum(durations) / len(durations)
-        summary += f"\nmean: {mean_d:.2f} s\nmax: {max(durations):.2f} s"
+        summary += f"\nmanual driving, mean: {mean_d:.2f} s\nmax: {max(durations):.2f} s"
+    if unfinished:
+        summary += f"\nno re-engage: {unfinished}"
     ax.text(0.98, 0.05, summary, transform=ax.transAxes,
             ha='right', va='bottom', fontsize=9,
             bbox=dict(boxstyle='round,pad=0.4',
@@ -677,15 +669,6 @@ def _percentile(values: list[float], pct: float) -> float:
     if lo == hi:
         return sorted_vals[int(k)]
     return sorted_vals[lo] * (hi - k) + sorted_vals[hi] * (k - lo)
-
-
-def _safe_float_or_none(value: Any) -> float | None:
-    if value is None or value == "":
-        return None
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return None
 
 
 def _empty_axes(ax, message: str) -> None:

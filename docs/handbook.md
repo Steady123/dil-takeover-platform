@@ -1,273 +1,157 @@
 # Handbook
 
-A single-file guide to `dil-takeover-platform`. It gives a complete,
-readable overview of the project after a checkout and links into the detailed
-reference documents for parameter-level depth. Read it top to bottom for a full
-picture, or jump to a section.
+This handbook explains the ideas behind the platform on a few pages. Read it
+after the first run described in the [root README](../README.md). Numbers,
+formulas and complete tables are in the linked reference documents.
 
-If you prefer an HTML rendering, run `python tools/build_docs_handbook.py` to
-generate `docs/handbook.html` (standard library only).
+## The big picture
 
-Contents:
+In a normal car, the steering wheel is mechanically connected to the front
+wheels. In a steer-by-wire system it is not: software reads the wheel angle,
+sends it to the vehicle, and creates the feeling in the driver's hands with a
+motor. This is what the platform does, with a simulated vehicle.
 
-1. Project overview
-2. Installation and first run
-3. Example profiles
-4. Architecture tour
-5. State machine and orchestration
-6. Safety model
-7. Algorithms and tuning
-8. Telemetry, KPIs, and plots
-9. Cluster UI
-10. Extending the project
-11. Testing and validation
-12. Reference links
-
----
-
-## 1. Project overview
-
-`dil-takeover-platform` is a Python steer-by-wire research platform. It
-connects a Fanatec or any SDL2-compatible steering wheel to a real or simulated
-driving environment and runs a deadline-paced control loop at `SystemConfig.LOOP_HZ`.
-
-The platform is built for human-factors research and driving-simulator studies.
-It keeps control algorithms, state orchestration, hardware access, simulator
-adapters, safety checks, and telemetry tooling in separate layers, so an
-experiment can run with physical hardware and IPG CarMaker, or with fully mocked
-backends for development and CI.
-
-Key capabilities:
-
-- SDL2 wheel/pedal adapter plus mock wheel and mock simulator backends.
-- CarMaker integration over TCP/DVA via `pycarmaker`.
-- Automated steering via a PID angle controller with eight stability extensions.
-- Manual steering feel via a scheduled steering-feel model.
-- Driver takeover detection, manual driving, and re-engage transitions managed
-  by a 7-state machine.
-- A safety watchdog covering nine fault categories with automatic shutdown.
-- Per-run artefact directories with telemetry, events, KPIs, and plots.
-
-## 2. Installation and first run
-
-Requirements: Python 3.11 and `pip`. A physical wheel and CarMaker are optional;
-the mock backends need neither.
-
-```bash
-git clone https://github.com/Steady123/dil-takeover-platform.git
-cd dil-takeover-platform
-python3.11 -m pip install -e ".[dev,hardware,audio,plotting]"
+```mermaid
+flowchart LR
+    W[Wheel and pedals] -->|angle, pedal positions| P[Control loop, 100 Hz]
+    P -->|motor torque| W
+    S[CarMaker or mock simulator] -->|target angle, speed, status| P
+    P -->|steering, pedals| S
+    P --> D[Display: console or cluster]
+    P --> R[Data in runs/]
 ```
 
-On Windows, use the launcher so the editable install targets 3.11:
+Two situations matter:
 
-```bat
-py -3.11 -m pip install -e ".[dev,hardware,audio,plotting]"
-```
+- **The car drives itself.** CarMaker's driver model steers the vehicle and reports
+  its steering angle. The platform uses this angle as the target and turns the
+  real wheel to it, so the driver feels and sees what the automation does.
+- **The driver drives.** The platform sends the angle of the real wheel and the
+  pedal positions to CarMaker. The motor creates a steering feel.
 
-The `setup.bat` helper installs audio
-support by default, create a `.venv`, fetch and patch `pycarmaker`, and run an
-import check.
+The interesting part for experiments is the change between the two: a takeover
+by the driver and, later, the return to the automation (re-engage).
 
-A hardware-free smoke run uses the mock wheel and mock simulator:
+The mock simulator replaces CarMaker with a fixed sequence of target angles. It
+ignores steering and pedals, so a takeover changes the state of the platform, but
+not the movement of the mock vehicle.
 
-```bash
-python main.py
-```
+## States
 
-Routine runtime decisions are configured with profile JSON overlays rather than
-by editing `main.py`:
+The system is always in exactly one of seven states:
 
-```bash
-python main.py --dump-default-profile > my_profile.json
-python main.py --profile my_profile.json
-```
+| State | Who steers | Meaning |
+|---|---|---|
+| `INIT` | Platform inactive | Started, waiting for the simulation |
+| `AUTOMATED_DRIVING` | Automation | The wheel follows the target angle |
+| `DRIVER_OVERRIDE` | Driver | A takeover was detected; by default the state lasts one cycle and leads to `MANUAL_DRIVING` |
+| `MANUAL_DRIVING` | Driver | The takeover is complete, the driver keeps driving |
+| `RE_ENGAGING` | Automation, on trial | The driver asked for the automation; the system checks whether it can take over again |
+| `IDLE` | Platform inactive | The simulation was stopped or paused |
+| `FAULT` | Platform inactive | A safety check failed or the emergency stop was pressed; the motor torque goes to zero |
 
-See [`quick_reference.md`](quick_reference.md) for the full command list and
-[`system_tour.md`](system_tour.md) for a guided walkthrough.
+A normal sequence is `INIT`, `AUTOMATED_DRIVING`, `DRIVER_OVERRIDE`,
+`MANUAL_DRIVING`, `RE_ENGAGING`, `AUTOMATED_DRIVING`. The system does not leave
+`FAULT` by itself: after 5 s (default) the program shuts down and you start it
+again. All transitions and conditions: [`state_machine.md`](state_machine.md).
 
-## 3. Example profiles
+## Algorithms
 
-Copyable sample inputs live in [`../examples/`](../examples/README.md):
+Three exchangeable algorithms do the actual work:
 
-| File | Wheel | Simulator | Use it for |
-|---|---|---|---|
-| `examples/profiles/default_mock_profile.json` | `MOCK` | `CARMAKER` | CarMaker with the software mock wheel. |
-| `examples/profiles/csl_dd_carmaker_profile.json` | `SDL2` | `CARMAKER` | A physical Fanatec CSL DD wheel with CarMaker. |
-| `examples/profiles/driving_simulator_hm_carmaker_profile.json` | `SDL2` | `CARMAKER` | The HM lab driving simulator with CarMaker. |
-| `examples/fault_injection/steering_fault_relay_quick_test.json` | `MOCK` | `MOCK` | A hardware-free steering-fault and seat-relay demonstration. |
+| Task | Class | Idea |
+|---|---|---|
+| Turn the wheel to the target angle | `PidAngleController` | PID controller with eight optional extensions |
+| Create the steering feel | `ScheduledSteeringFeelModel` | Centering, damping and friction that depend on speed |
+| Detect a takeover | `ThresholdTakeoverModel` | Compares angle error, estimated driver torque and pedals with thresholds |
 
-Copy the closest example before editing, then run it with `--profile`. The full
-field reference is in [`../config/run_profile/README.md`](../config/run_profile/README.md).
+A light press on the accelerator during automated driving is not a takeover. It
+only overrides the throttle of the automation ("soft accel"). Parameters and
+formulas: [`algorithms.md`](algorithms.md).
 
-## 4. Architecture tour
+## Safety
 
-The repository follows a strict layered structure. Dependencies point inward
-only: `infrastructure` depends on `domain`; `domain` has no hardware
-dependencies.
+The motor can turn the wheel quickly and without warning. Three mechanisms run in
+every cycle:
 
-```text
-config/              Hardware constants, CarMaker quantities, run-time profile
-core/                Shared blackboard (ControlLoopContext), result DTOs, enums
-domain/
-  algorithms/        Interchangeable strategies (PID, steering feel, takeover)
-  orchestration/     State machine, router, blenders, button/pedal handling
-infrastructure/
-  hardware/          SDL2 wheel adapter, FFB manager, mock wheel
-  simulator/         CarMaker adapter (TCP worker thread), mock simulator
-  safety/            Safety watchdog
-  telemetry/         Run directories, RAM-buffered CSV logging
-application/         Control loop, app builder (composition root), displays
-tools/               Offline analysis scripts, hardware discovery
-tests/               pytest suite (hardware-free)
-main.py              Entry point
-```
+| Mechanism | Detects | Result |
+|---|---|---|
+| Takeover detection | The driver wants to drive | `DRIVER_OVERRIDE` |
+| Watchdog | Technical faults in nine categories, for example no new simulator data or too much torque | `FAULT` |
+| Emergency-stop button on the wheel | The driver presses it | `FAULT` |
 
-`main.py` builds all components from a `RunProfile` dataclass via
-`application.app_builder.build()` and hands them to `ControlLoop.run()`. Each
-control cycle follows the fixed order: reset flags, read, orchestrate, watchdog,
-fault override, actuate, log. See [`system_tour.md`](system_tour.md) and
-[`context_ownership.md`](context_ownership.md).
+The takeover detection must react before the watchdog. Otherwise a driver who
+steers against the automation would look like a technical fault and cause an
+unwanted `FAULT`. Keep this in mind when you change thresholds. Details, limits
+and fault injection: [`safety.md`](safety.md).
 
-## 5. State machine and orchestration
+## Configuration
 
-The system runs as a 7-state machine:
+There are two levels:
 
-| State | Description |
+- **Run profile (JSON):** everything that changes between experiments, such as
+  backends, algorithm parameters, warnings and watchdog limits. Pass it with
+  `--profile`. All fields: [`../config/run_profile/README.md`](../config/run_profile/README.md).
+- **Constants in `config/`:** properties of the lab setup, such as device numbers,
+  button mapping and the CarMaker port.
+
+Fields whose name ends in `_cycles` count control cycles at 100 Hz: `20` means
+0.2 s. The platform converts them if the loop frequency is changed.
+
+## Recorded data
+
+The platform keeps telemetry and events in memory and writes them at the end of a
+run segment, because writing during the run could disturb the timing. A segment
+ends when you stop the program or when the simulation stops or pauses. After a
+pause, the data continues in a **new** run directory.
+
+The recorded `profile.json` documents the settings of the run. Its structure
+differs from a profile file, so `--profile` does not accept it. Keep your own
+profile file if you want to repeat a run.
+
+Files and commands: [`quick_reference.md`](quick_reference.md). Columns:
+[`telemetry_columns.md`](telemetry_columns.md). Key figures: [`kpis.md`](kpis.md).
+
+## Code structure
+
+| Layer | Task | Imports from the project |
+|---|---|---|
+| `core/`, `config/` | Shared data types and settings | Only each other |
+| `domain/` | Decisions: states, algorithms, blending | `core/`, `config/` |
+| `infrastructure/` | Outside world: wheel, simulator, files, audio, watchdog | `core/`, `config/` |
+| `application/` | Builds all components and runs the loop | All of the above |
+
+This split lets the tests run without hardware: mocks in `infrastructure/`
+implement the same interfaces as the real wheel and CarMaker.
+
+All components exchange data through one object, the `ControlLoopContext`
+(`core/context.py`). Everybody may read it, but every field has a defined writer,
+see [`context_ownership.md`](context_ownership.md). What happens in one
+cycle is described in [`system_tour.md`](system_tour.md), and how to add your own
+component in [`extending.md`](extending.md).
+
+## Glossary
+
+Angles are in deg and angular speeds in deg/s. The vehicle speed is in km/h in the
+context, in telemetry and in the profile.
+
+| Term | Meaning |
 |---|---|
-| `INIT` | Waiting for the simulator to become ready. |
-| `IDLE` | Simulator stopped; waiting for a fresh `INIT_DONE`. |
-| `AUTOMATED_DRIVING` | PID follows the CarMaker target angle; FFB provides resistance. |
-| `DRIVER_OVERRIDE` | Driver has taken over; steering feel active; torque blends out. |
-| `MANUAL_DRIVING` | Full manual control; wheel angle written back to the simulator. |
-| `RE_ENGAGING` | Validation phase before returning to automated driving. |
-| `FAULT` | Safety fault; torque forced to zero; auto-shutdown after timeout. |
-
-`SteeringOrchestrator.step()` runs as three passes per cycle and finishes every
-command through a fixed `_finalise_command` pipeline. The full transition table,
-re-engage flow, and pass ordering are in [`state_machine.md`](state_machine.md)
-and [`orchestration_flow.md`](orchestration_flow.md).
-
-## 6. Safety model
-
-Three safety layers run every cycle:
-
-| Layer | Effect |
-|---|---|
-| `ThresholdTakeoverModel` | Driver intervention -> `DRIVER_OVERRIDE`. |
-| `SafetyWatchdog` | System faults -> `FAULT`. |
-| `EMERGENCY_STOP` button | Immediate `FAULT`. |
-
-The watchdog monitors nine fault categories: loop overrun, stale simulator,
-sensor invalid, torque exceeded, endstop, stall/entrapment, torque direction
-mismatch, runaway angle, and stuck-in-fault. A key invariant is that driver
-takeover latches before watchdog plausibility checks escalate normal driver
-intervention to `FAULT`.
-
-The platform also supports controlled steering-fault injection with an optional
-seat-relay vibration cue and a warning-triangle overlay. The full safety
-reference, including the fault-injection contract, is in
-[`safety.md`](safety.md).
-
-## 7. Algorithms and tuning
-
-- Autonomous steering uses `PidAngleController` with eight extensions
-  (conditional integration, anti-windup, velocity feedforward, friction
-  feedforward, derivative-on-measurement, D-fade, rate limiter, zero-cross
-  reset).
-- Manual steering feel uses `ScheduledSteeringFeelModel`: speed-scheduled
-  centering, Stribeck friction, soft saturation, and a slew-rate limiter.
-- Takeover detection uses `ThresholdTakeoverModel` with steering-resistance and
-  pedal thresholds at soft and hard levels.
-
-Parameter-level detail, formulas, and tuning guidance are in
-[`algorithms.md`](algorithms.md). The grouped profile schema that exposes these
-parameters is documented in
-[`../config/run_profile/README.md`](../config/run_profile/README.md).
-
-## 8. Telemetry, KPIs, and plots
-
-Each completed run writes `runs/<YYYYmmdd_HHMMSS>__<wheel>_<sim>/` containing
-`telemetry.csv`, `events.csv`, `kpis.json`, `profile.json`, `run_metadata.json`,
-`app.log`, and optional `plots/*.png`.
-
-```bash
-python -m tools.analysis.compute_kpis runs/<run-dir>/
-python tools/plots/plot_general_view.py runs/<run-dir>/ --out general_view.png
-python -m tools.plots.plot_run runs/<run-dir>/ all
-```
-
-Column meanings are in [`telemetry_columns.md`](telemetry_columns.md), KPI
-definitions in [`kpis.md`](kpis.md), and the full plot catalogue in
-[`../tools/README.md`](../tools/README.md).
-
-## 9. Cluster UI
-
-`cluster_ui/` provides an instrument-cluster web display fed over WebSocket. It
-can run on the same Windows machine as the simulator or on a separate Raspberry
-Pi display client. Setup, network configuration, and the signal status table are
-in [`../cluster_ui/README.md`](../cluster_ui/README.md).
-
-## 10. Extending the project
-
-Common extension points:
-
-- Autonomous steering controllers: `domain/algorithms/steering_control/`.
-- Manual steering-feel models: `domain/algorithms/steering_feel/`.
-- Takeover detectors: `domain/algorithms/takeover_detection/`.
-- Wheel hardware adapters: `infrastructure/hardware/`.
-- Simulator adapters: `infrastructure/simulator/`.
-
-New runtime-selectable types are registered in
-`config/run_profile/backends.py` and `application/component_factories.py`. The
-step-by-step guides, including the profile-schema workstream and contributor
-checklist, are in [`extending.md`](extending.md).
-
-## 11. Testing and validation
-
-The hardware-free test suite and the lint/documentation gate:
-
-```bash
-pytest
-ruff check .
-interrogate -c pyproject.toml .
-codespell --toml pyproject.toml
-```
-
-Test-suite organization rules and pytest markers are in
-[`test_organization.md`](test_organization.md). Code and documentation
-conventions are in [`style_guide.md`](style_guide.md).
-
-## 12. Reference links
-
-Detailed references:
-
-- [`quick_reference.md`](quick_reference.md)
-- [`system_tour.md`](system_tour.md)
-- [`algorithms.md`](algorithms.md)
-- [`state_machine.md`](state_machine.md)
-- [`orchestration_flow.md`](orchestration_flow.md)
-- [`context_ownership.md`](context_ownership.md)
-- [`safety.md`](safety.md)
-- [`carmaker_testrun_selection.md`](carmaker_testrun_selection.md)
-- [`kpis.md`](kpis.md)
-- [`telemetry_columns.md`](telemetry_columns.md)
-- [`extending.md`](extending.md)
-- [`test_organization.md`](test_organization.md)
-- [`style_guide.md`](style_guide.md)
-
-Package-local READMEs:
-
-- [`../domain/algorithms/README.md`](../domain/algorithms/README.md)
-- [`../domain/orchestration/README.md`](../domain/orchestration/README.md)
-- [`../config/run_profile/README.md`](../config/run_profile/README.md)
-- [`../infrastructure/hardware/README.md`](../infrastructure/hardware/README.md)
-- [`../cluster_ui/README.md`](../cluster_ui/README.md)
-- [`../tools/README.md`](../tools/README.md)
-- [`../tools/dev_scripts/README.md`](../tools/dev_scripts/README.md)
-- [`../studies/README.md`](../studies/README.md)
-
-Project entry points:
-
-- [`../README.md`](../README.md)
-- [`../examples/README.md`](../examples/README.md)
+| Cluster | Short for instrument cluster: the web page in `cluster_ui/` with speed, pedals and warnings. Shown if `display.mode` is `CLUSTER` or `BOTH`. |
+| DVA | Direct Variable Access, CarMaker's way to read and overwrite values of a running simulation. The platform uses it to send steering, pedals and gear. |
+| Endstop | End of the wheel's rotation range. The default range is 1080 deg, so the endstops are at +/-540 deg. |
+| Fault injection | A steering fault or fake takeover that an experiment triggers on purpose at a set distance. |
+| FFB | Force feedback, the force of the wheel motor. FFB values are raw device units with a limit of 32000, not Nm. |
+| `INIT_DONE` | CarMaker status 0: the simulation is initialized. From this status on (also `RUNNING`, 1), the platform leaves `INIT`. |
+| IPGDriver | CarMaker's driver model. It steers the vehicle in `AUTOMATED_DRIVING`. |
+| Mock | Software replacement for the wheel or the simulator. |
+| Profile overlay | A profile file that contains only the changed fields. All others keep their defaults. |
+| Re-engage | Return from manual to automated driving after a press of the autopilot button. The wheel must be close to the center and to the target angle (default: within 45 deg each). |
+| Reference cycle | One cycle at 100 Hz, 10 ms. Unit of all profile fields ending in `_cycles`. |
+| Run segment | The recorded part between entering a driving state and the next stop or pause. Each segment has its own run directory. |
+| Steering feel | Motor torque during manual driving that imitates a real steering system. |
+| Takeover | The driver takes control from the automation, for example by steering against it or braking. |
+| `target_angle_raw`, `target_angle`, `effective_target_angle` | The steering target in three stages: as received from CarMaker; smoothed with a 20 ms low-pass filter; and after target mode, re-engage ramp and injected fault. The wheel follows the last one. The mock simulator does not fill the raw value, it stays 0. |
+| Target mode | `orchestrator.target_mode`: the wheel follows the target fully (`FULL_RANGE`), stays at 0 deg (`NO_MOVEMENT`), or moves within a limit (`MINOR_MOVEMENT`). |
+| TestRun | A CarMaker scenario file with road, vehicle, traffic and maneuver. |
+| Watchdog | `SafetyWatchdog`, the check for technical faults that runs in every cycle. |
