@@ -29,7 +29,7 @@ The tests follow the layers of the source code. Put a new test next to the tests
 | Folder | Covers |
 |---|---|
 | `tests/domain/` | Algorithms, state machine, orchestrator, blenders, fault injection, reset of the shared context |
-| `tests/application/` | Building a session from a profile, control loop, command line, run directories, displays, validation of audio settings |
+| `tests/application/` | Building a session from a profile, control loop, [golden runs](#golden-runs), command line, run directories, displays, validation of audio settings |
 | `tests/infrastructure/` | Wheel and pedal input, force feedback, seat relay, audio, watchdog, telemetry, CarMaker adapter |
 | `tests/config/` | Loading and dumping profiles, scaling of cycle counts, study profiles |
 | `tests/cluster_ui/` | Content of `cluster_ui/index.html`, Raspberry Pi setup script |
@@ -60,3 +60,35 @@ CI runs all markers. New markers have to be registered in `[tool.pytest.ini_opti
 - For a bug fix, add a test that fails without the fix.
 
 Tests on the mocks cannot show how a real wheel behaves. Changes that affect force feedback also need a test on the rig, see [`CONTRIBUTING.md`](../CONTRIBUTING.md).
+
+## Golden runs
+
+`tests/application/test_golden_runs.py` runs five mock scenarios of 3,000 control cycles with a simulated clock and scripted pedals and buttons. It compares them with `tests/application/golden_reference.json`:
+
+- the system state of every cycle,
+- every event with frame, kind and details,
+- the steering targets, wheel, commands, takeover, safety and steering-blend values, every 30 cycles and around each event, with a small tolerance.
+
+| Scenario | Profile |
+|---|---|
+| `default` | `RunProfile()` |
+| `alert_only` | `studies/Kubacki/warn/City_QuadOnRoad_GoLeft.json` |
+| `angle_offset` | `studies/Kubacki/warn/Expressway_TruckSwerve_Quad_GoLeft.json` |
+| `driver_override` | `examples/fault_injection/steering_fault_relay_quick_test.json` |
+| `re_engage_without_grace` | Default profile with an active takeover detection during the re-engage |
+
+The runs replace the wheel and the simulator with mocks, switch off the seat relay, the audio and the display, and move the fault trigger to 20 m. All other values come from the profile.
+
+A refactoring has to leave these tests green without a change of the reference. They cover the control logic on the mocks only: nothing about CarMaker, the real wheel, the seat relay, the audio or the display. They do not contain:
+
+- a watchdog fault (a separate test in the same file covers the torque cut), a rejected or an aborted re-engage,
+- the commands during `IDLE`, because telemetry has no rows for this state,
+- the columns `dbg_*` and the torque estimate. New telemetry columns do not matter either.
+
+Record the reference again only if your change alters the control behavior on purpose:
+
+```bash
+python -m tests.application._golden_shared --record
+```
+
+Check the diff of the reference file, commit it with your change, and explain in the PR which values changed and why. Never record it only to make a failing test pass.
