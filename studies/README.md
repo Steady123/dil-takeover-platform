@@ -122,9 +122,8 @@ python main.py --profile no_warn_City_QuadOnRoad_GoLeft.json --participant P01 -
   there. See [`cluster_ui/README.md`](../cluster_ui/README.md). The profiles
   make the cluster reachable for every device in the network
   (`cluster_host: "0.0.0.0"`), so use a trusted network.
-- The program turns the wheel slowly to the centre before it starts the TestRun. The
-  sessions of the study ran without this step; turn it off with `--no-wheel-centering`
-  if you want to repeat them.
+- The program turns the wheel slowly to the centre before it starts the TestRun. Keep
+  your hands off the wheel.
 - The program loads the TestRun and starts it after 5 s. End it with Ctrl+C;
   closing the window can lose the data.
 - `--participant` and `--condition` are free text and are stored in
@@ -148,6 +147,17 @@ do not occur in that run.
 
 The profiles in this repository differ in a few details from the files used in
 the sessions. [`CHANGELOG.md`](../CHANGELOG.md) lists the changes.
+
+**Newer functions are on by default.** The study profiles do not contain the fields
+below, so the program uses the defaults. For the transitions as in the sessions, set
+these values in your copies:
+
+| Field | Value | Turns off |
+|---|---|---|
+| `hardware.startup_centering.enabled` | `false` | Centring of the wheel before the start |
+| `transitions.blending.auto_entry_setpoint_max_rate_deg_s` | `0.0` | Ramp at the start of automated driving |
+| `transitions.blending.re_engage_setpoint_max_slew_deg_s` | `0.0` | Rate limit of the wheel target after a re-engage |
+| `transitions.re_engage.release_check_cycles` | `0` | Release check at the end of a re-engage |
 
 ## Add a new study
 
