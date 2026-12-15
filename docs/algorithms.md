@@ -1,271 +1,257 @@
 # Algorithm Reference
 
-This document describes all swappable algorithms, their parameters and their behaviour.  
-Source code: `domain/algorithms/`  
-Configuration: `config/run_profile/algorithm_configs.py`
+Formulas and parameters of the interchangeable algorithms.
 
----
+- Code: `domain/algorithms/`
+- Defaults: `config/run_profile/algorithm_configs.py`. If you change one there, update the
+  table here.
+- Adding an algorithm: [`extending.md`](extending.md)
 
 ## Overview
 
-All algorithms follow one of two abstract contracts from `domain/algorithms/base.py`:
+| Algorithm | Config dataclass | JSON path | Active in |
+|---|---|---|---|
+| `PidAngleController` | `PIDConfig` | `algorithms.auto_control.pid` | `AUTOMATED_DRIVING`, `RE_ENGAGING` |
+| `ScheduledSteeringFeelModel` | `ScheduledSteeringFeelConfig` | `algorithms.steering_feel.scheduled` | `MANUAL_DRIVING`, `DRIVER_OVERRIDE` |
+| `ThresholdTakeoverModel` | `ThresholdDetectorConfig` | `algorithms.takeover.threshold` | `AUTOMATED_DRIVING`, `RE_ENGAGING` |
 
-| Base class | Method | Use |
+In `INIT`, `IDLE` and `FAULT` no strategy runs and the requested torque is 0.
+
+The abstract base classes are in `domain/algorithms/base.py`:
+
+| Base class | Method | Result |
 |---|---|---|
-| `BaseControlStrategy` | `calculate(context) → ControlCommand` | Steering-angle closed-loop control (Auto) and steering feel (Manual) |
-| `BaseTakeoverDetector` | `evaluate(context) → None` | Detects driver intervention, writes to `context.flags` |
+| `BaseControlStrategy` | `calculate(context)` | returns a `ControlCommand` with the torque |
+| `BaseTakeoverDetector` | `evaluate(context)` | writes the takeover fields in `context.flags` |
 
-Both classes provide `reset_state()` – called by the `SteeringOrchestrator` whenever a strategy becomes active again after a pause (e.g. PID after re-engage, steering feel after a takeover). This prevents torque jumps caused by stale integrators.
+Both have `reset_state()`. The orchestrator resets a control strategy when the system
+changes between manual and automated states, so that old integrator values do not cause
+a torque jump. It does not reset after `IDLE`. The takeover detector resets itself
+outside the automated states.
 
-### Mapping to system states
-
-| State | Active strategy |
-|---|---|
-| `AUTOMATED_DRIVING` | `auto_control_strategy` (e.g. `PidAngleController`) |
-| `RE_ENGAGING` | `auto_control_strategy` (PID tracks the setpoint angle) |
-| `MANUAL_DRIVING` | `steering_feel_strategy` |
-| `DRIVER_OVERRIDE` | `steering_feel_strategy` |
-| `INIT`, `IDLE`, `FAULT` | none (torque = 0) |
+Units: angles in deg, angular speed in deg/s, vehicle speed in km/h, lateral acceleration
+in m/s^2. Torques are SDL2 force units (integer range of the force-feedback interface,
+at most 32767), not Nm. Cycle counts refer to 100 Hz and are scaled at runtime.
 
 ---
 
 ## 1. PidAngleController
 
-**File:** `domain/algorithms/steering_control/pid_angle_controller.py`  
-**Configuration:** `PIDConfig` in `config/run_profile/algorithm_configs.py`  
-**Activated by:** `AutoControlStrategy.PID_CONTROLLER`
-
-### Core formula
+Turns the wheel to the effective target angle.
 
 ```
-error = target_angle - wheel.angle
+e      = effective_target_angle - wheel.angle
+e_vel  = effective_target_velocity - wheel.velocity
 
-u_raw = Kp·e + Ki·∫e·dt + Kd·de/dt + Kff·target_velocity + Kfriction
-u     = rate_limiter(clamp(u_raw, ±max_output_torque))
+raw    = Kp*e + Ki*integral(e) + Kd*e_vel*d_fade + Kff*effective_target_velocity + friction_ff
+torque = rate_limit(clamp(raw, +/-max_output_torque))
 ```
 
-All 8 extensions can be enabled individually via flags.
+The effective target is the simulator target after target mode, re-engage ramp and fault
+injection.
 
-### Core parameters
-
-| Parameter | Type | Default | Description |
-|---|---|---|---|
-| `Kp` | float | 1147.5 | Proportional gain |
-| `Ki` | float | 1800.0 | Integral gain |
-| `Kd` | float | 99.75 | Derivative gain |
-| `max_output_torque` | float | 32000.0 | Output clamp [SDL2 units] |
-
-### Extension 1 – Friction Feedforward
-
-| Parameter | Default | Description |
+| Parameter | Default | Meaning |
 |---|---|---|
-| `friction_ff_enabled` | `False` | Enable / disable |
-| `friction_ff_offset` | 200.0 | Constant offset torque |
-| `friction_ff_deadzone_deg` | 1.0 | Dead zone: no FF when `|error| < deadzone` |
-| `friction_ff_smooth_deg` | 0.5 | Width of the `tanh` transition between dead zone and full offset |
+| `Kp` | 1147.5 | Proportional gain |
+| `Ki` | 1800.0 | Integral gain |
+| `Kd` | 65.0 | Derivative gain |
+| `max_output_torque` | 32000.0 | Output limit |
 
-**When:** Helps with systems that have high static friction (stick-slip). Adds an offset torque in the direction of the error as soon as the error leaves the dead zone. The transition is smoothed by `friction_ff_offset · tanh((|error| − deadzone) / friction_ff_smooth_deg)` to avoid the discontinuous "kick" that the previous step-function variant produced when the error grazed the dead-zone edge. Usually disabled on modern servos with low friction.
+### Extensions
 
-### Extension 2 – Conditional Integration
+Eight extensions can be switched on and off individually.
 
-| Parameter | Default | Description |
+| Extension | Parameters (default) | What it does |
 |---|---|---|
-| `conditional_integration_enabled` | `True` | Enable / disable |
-| `integration_zone_deg` | 2.0 | Only integrate when `|error| <` value |
-| `integration_max_velocity_deg_s` | 50.0 | Only integrate when `|velocity| <` value |
+| Velocity feedforward | `vel_ff_enabled` (True), `Kff` (30.0) | Adds torque in proportion to the target velocity, so the wheel lags less behind a moving target |
+| Conditional integration | `conditional_integration_enabled` (True), `integration_zone_deg` (2.0), `integration_max_velocity_deg_s` (50.0) | Integrates only close to the target and at low wheel velocity. Prevents a large integrator value while the wheel is still far away |
+| Zero-cross reset | `zero_cross_reset_enabled` (True) | Clears the integrator when the error changes its sign. Reduces overshoot |
+| Back-calculation anti-windup | `back_calc_enabled` (True), `Kb` (0.5) | While the output is limited, changes the integrator by `Kb * (limited - raw) / Ki * dt`. If switched off, the integral term is clamped instead |
+| D-term fade | `d_fade_enabled` (True), `d_fade_velocity_deg_s` (10.0), `d_fade_error_deg` (1.5) | Reduces the D term when the wheel is slow **and** close to the target. Suppresses vibration from quantisation noise |
+| Friction feedforward | `friction_ff_enabled` (False), `friction_ff_offset` (200.0), `friction_ff_deadzone_deg` (1.0), `friction_ff_smooth_deg` (0.5) | Adds an offset towards the target outside the dead zone, to overcome static friction |
+| Torque rate limiter | `rate_limit_enabled` (False), `max_torque_rate_per_s` (250000.0) | Limits how fast the torque changes |
+| Derivative on measurement | `derivative_on_measurement` (False) | Uses `-Kd * wheel.velocity` instead of `Kd * e_vel`, so the target velocity does not act on the D term |
 
-**When:** Prevents integrator windup at large errors (e.g. the first settling phase after a re-engage). The integrator is only active when the system is close to the setpoint and moving slowly.
+Two formulas in full:
 
-### Extension 3 – Torque Rate Limiter
+```
+v_w    = tanh(abs(wheel.velocity) / d_fade_velocity_deg_s)
+e_w    = tanh(abs(e) / d_fade_error_deg)
+d_fade = v_w + (1 - v_w) * e_w
 
-| Parameter | Default | Description |
-|---|---|---|
-| `rate_limit_enabled` | `False` | Enable / disable |
-| `max_torque_rate_per_s` | 250000.0 | Maximum rate of change per second |
-
-**When:** Limits the torque gradient during abrupt transitions. Often unnecessary when the `TorqueBlender` is active, since the blender already smooths transitions.
-
-### Extension 4 – Integral Reset (Zero-Cross)
-
-| Parameter | Default | Description |
-|---|---|---|
-| `zero_cross_reset_enabled` | `True` | Enable / disable |
-
-**When:** Resets the integrator to 0 whenever the error changes sign. Prevents overshoot after setpoint jumps (e.g. lane changes). Enabled almost always.
-
-### Extension 5 – Velocity Feedforward
-
-| Parameter | Default | Description |
-|---|---|---|
-| `vel_ff_enabled` | `True` | Enable / disable |
-| `Kff` | 30.0 | Gain on `target_velocity` (deg/s) |
-
-**When:** Compensates for the lag introduced by PI control behavior when the setpoint is moving. Improves the phase response during sinusoidal steering maneuvers (lane changes). Enabled almost always.
-
-### Extension 6 – Derivative-on-Measurement
-
-| Parameter | Default | Description |
-|---|---|---|
-| `derivative_on_measurement` | `False` | `True` = derive D-term from `wheel.velocity` instead of `d(error)/dt` |
-
-**What:** Computes the D-term from the measured wheel velocity instead of from the change in error:  
-- `False` (default): `D = Kd · (target_velocity - wheel.velocity)` – reacts to setpoint jumps  
-- `True` (DoM): `D = -Kd · wheel.velocity` – reacts only to wheel motion, no derivative kicks
-
-**When:** Recommended (`True`) when the setpoint angle contains step changes (step mode in the mock). Often makes no difference for continuous maneuvers. Note: DoM requires re-tuned Kp/Kd values (multipliers shown in the comments of `PIDConfig`).
-
-### Extension 7 – Back-Calculation Anti-Windup
-
-| Parameter | Default | Description |
-|---|---|---|
-| `back_calc_enabled` | `True` | Enable / disable |
-| `Kb` | 0.5 | Feedback gain (0.0–1.0) |
-
-**What:** Corrects the integrator when the output saturates: `Δintegral += Kb · (u_clamped - u_raw) / Ki · dt`. Prevents windup without hard-clipping the integrator. Better than simple integral clipping (no jump when leaving saturation). Enabled almost always.
-
-### Extension 8 – D-Term Low-Velocity Fade
-
-| Parameter | Default | Description |
-|---|---|---|
-| `d_fade_enabled` | `True` | Enable / disable |
-| `d_fade_velocity_deg_s` | 10.0 | Velocity at which D reaches ~76% of its strength |
-| `d_fade_error_deg` | 1.5 | Error angle at which D remains active via the error channel |
-
-**What:** Scales the D-term with `tanh(|velocity|/fade_velocity)`. At very low wheel velocities (encoder quantisation noise), the D-term is faded out. Suppresses micro-vibrations at standstill.
-
-**When:** Recommended for encoders with low resolution or for very small errors. Disable if the D-term feels sluggish during slow motion.
+friction_ff = sign(e) * friction_ff_offset * tanh((abs(e) - friction_ff_deadzone_deg) / friction_ff_smooth_deg)
+              (0 inside the dead zone)
+```
 
 ### SteeringTargetMode
 
-`OrchestratorConfig.target_mode` (i.e. `profile.orchestrator.target_mode`) selects how the simulator's raw `target_angle` is reshaped into the `effective_target_*` set-point that PID, take-over detector and state machine consume. **The PID stays fully active in every mode** – none of the modes disables force feedback or turns the wheel into a free-wheel.
+`orchestrator.target_mode` defines how the simulator target becomes the effective target.
 
-| Mode | `effective_target_angle` | Closed-loop behaviour | Driver experience | Typical experiment |
-|---|---|---|---|---|
-| `FULL_RANGE` | `target_angle` (raw, unchanged) | PID tracks the simulator angle in full range. | Wheel follows the car's steering 1:1. | Baseline / realistic autopilot. |
-| `NO_MOVEMENT` | `0.0` (constant) | PID actively holds 0°; full restoring torque against any deviation. | Wheel feels firmly "centred"; pushing it away from 0° produces a strong counter-force. **Not** a free-wheel. | Straight-driving baseline; vigilance studies where the wheel must not move. |
-| `MINOR_MOVEMENT` | Smooth tanh limiter | PID tracks a smoothly saturated setpoint. `effective_target_velocity` is multiplied by the derivative of the angle limiter, so D/Kff terms fade near saturation. | Wheel can move within the limit window; large raw targets approach the configured limit smoothly instead of hitting a hard step. | Limited-authority co-driving (e.g. ±60°). |
+| Mode | `effective_target_angle` | Behaviour of the wheel |
+|---|---|---|
+| `FULL_RANGE` (default) | `target_angle` | Follows the steering angle of the simulated vehicle |
+| `NO_MOVEMENT` | 0 | Is held at the centre |
+| `MINOR_MOVEMENT` | `limit * tanh(target_angle / limit)` | Follows small angles almost fully; the target never exceeds the limit |
 
-For `MINOR_MOVEMENT`, the angle mapping is
-`target_angle_limit_deg * tanh(target_angle / target_angle_limit_deg)`.
-The velocity mapping is
-`target_velocity * (1 - tanh(target_angle / target_angle_limit_deg)^2)`.
+`limit` is `orchestrator.target_angle_limit_deg` (default 20.0 deg). In `MINOR_MOVEMENT` the
+target velocity is scaled accordingly:
+`target_velocity * (1 - tanh(target_angle / limit)^2)`.
 
-> **Note – NO_MOVEMENT ≠ Free-Wheel.** The PID generates the same closed-loop torque as in `FULL_RANGE`, only the set-point differs. Subjects perceive a stiff, centred wheel, not an unpowered one.
+**The PID is active in all modes.** `NO_MOVEMENT` is not a free wheel: the PID works
+against any deviation from the centre.
 
-> **Re-engage caveat (restricted modes):** `NO_MOVEMENT` and `MINOR_MOVEMENT` bypass the angle-based re-engage entry/abort checks (`ANGLE_TOO_LARGE`). After the grace period, the take-over channels (`DYN_RESISTANCE`, `BRAKE_PEDAL`, `FULL_THROTTLE`, optional `TORQUE_OVERRIDE`) are the only safety gates. See `docs/state_machine.md`.
-
-> **Blending caveat (restricted modes):** The `SteeringBlender` starts the AUTO→MANUAL interpolation at `sim.effective_target_angle`, i.e. the angle the PID was actually regulating to (0° in `NO_MOVEMENT`, the smoothly limited value in `MINOR_MOVEMENT`). This avoids a subjective steering jolt when raw and effective angle differ widely.
+`NO_MOVEMENT` and `MINOR_MOVEMENT` are the *restricted modes*. In these modes the wheel and
+the simulated vehicle can have very different steering angles. This affects the
+[re-engage checks](state_machine.md#re-engage-flow) and the
+[steering command](state_machine.md#blending-and-torque-transitions) after a takeover.
 
 ---
 
 ## 2. ScheduledSteeringFeelModel
 
-**File:** `domain/algorithms/steering_feel/scheduled_steering_feel_model.py`  
-**Configuration:** `ScheduledSteeringFeelConfig`  
-**Activated by:** `SteeringModel.SCHEDULED_STEERING_FEEL`
+Simulates how a steering wheel feels while the driver steers. The complete force is
+computed in software and sent as `constant_force`.
 
-Computes `constant_force` from four components, all running in software on the CPU.
+### While driving
 
-### Computation formula
+For `vehicle_speed >= standstill_speed_kmh`:
 
 ```
-speed_factor = linear_ramp(vehicle_speed, standstill_speed_kmh..full_force_speed_kmh)
-kp = lerp(spring_stiffness_low, spring_stiffness_high, speed_factor)
-kd = lerp(damper_low, damper_high, speed_factor)
+# ramp rises linearly from 0 at standstill_speed_kmh to 1 at full_force_speed_kmh
+sf = standstill_factor + (1 - standstill_factor) * ramp
+kp = spring_stiffness_low + (spring_stiffness_high - spring_stiffness_low) * sf
+kd = damper_low + (damper_high - damper_low) * sf
 
-angle_soft = angle_softsat_deg · tanh(wheel_angle / angle_softsat_deg)
-centering   = -kp · angle_soft
-damping     = -kd · wheel_velocity
-friction    = -(coulomb + (static-coulomb) · exp(-(|v|/vs)²)) · tanh(v / smooth)
-lateral     = -lateral_ff_gain · vehicle_ay · speed_factor · blend(angle)
+centring = -kp * softsat(angle)
+damping  = -kd * velocity
+boost    = -velocity_damping_gain * velocity
+           (only if abs(velocity) > velocity_damping_threshold_deg_s)
+friction = -(coulomb + (static - coulomb) * exp(-(velocity / friction_vs_deg_s)^2))
+           * tanh(velocity / friction_smooth_deg_s)
+lateral  = -lateral_ff_gain * vehicle_ay * sf * min(1, abs(angle) / angle_softsat_deg)
+           (limited to +/-lateral_ff_max_force)
 
-total = clamp(centering + damping + friction + lateral, ±total_max_force)
-output = slew_limiter(total, final_slew_rate, dt)
+total    = clamp(centring + damping + boost + friction + lateral, +/-total_max_force)
+torque   = slew_limit(total, final_slew_rate)
 ```
+
+`angle` and `velocity` belong to the wheel. `softsat(x)` is
+`angle_softsat_deg * tanh(x / angle_softsat_deg)`. `coulomb` and `static` are
+`friction_coulomb` and `friction_static`.
+
+### At standstill
+
+For `vehicle_speed < standstill_speed_kmh` the model does not pull the wheel to the centre.
+A weak spring holds it where the driver left it:
+
+```
+centring = -spring_stiffness_low * standstill_factor * softsat(angle - hold_angle)
+damping  = -damper_low * velocity
+friction = as above
+
+total    = clamp(centring + damping + friction, +/-total_max_force)
+torque   = slew_limit(total, final_slew_rate)
+```
+
+`hold_angle` follows the wheel while it turns at `min_wheel_velocity_deg_s` or faster, and
+stays fixed below that.
 
 ### Parameters
 
-| Parameter | Default | Description |
+| Parameter | Default | Meaning |
 |---|---|---|
-| `spring_stiffness_low` | 264.0 | Centring stiffness at standstill |
-| `spring_stiffness_high` | 448.0 | Centring stiffness at full speed |
-| `angle_softsat_deg` | 8.0 | Soft saturation: prevents hard end-stop force |
-| `damper_low` | 15.0 | Damping coefficient at standstill |
-| `damper_high` | 25.0 | Damping coefficient at full speed |
-| `friction_static` | 1250.0 | Static friction (Stribeck model) |
-| `friction_coulomb` | 730.0 | Coulomb friction (Stribeck plateau) |
-| `friction_vs_deg_s` | 18.0 | Stribeck velocity (transition region) |
-| `friction_smooth_deg_s` | 10.0 | Zero-region smoothness of the friction function |
-| `standstill_speed_kmh` | 5.0 | Below this: `standstill_factor` is active |
-| `full_force_speed_kmh` | 140.0 | Above this: full force |
-| `standstill_factor` | 0.2 | Force scaling at standstill (0.0–1.0) |
-| `min_wheel_velocity_deg_s` | 20.0 | Standstill gate: below this wheel velocity → torque = 0 |
-| `lateral_ff_enabled` | `True` | Lateral-force feedback on/off |
-| `lateral_ff_gain` | 1350.0 | Gain for `vehicle_ay` |
-| `lateral_ff_max_force` | 8000.0 | Clamp for the lateral-force component |
-| `total_max_force` | 30000.0 | Total output clamp |
-| `final_slew_rate` | 120000.0 | Maximum rate of change per second |
+| `spring_stiffness_low` | 250.0 | Centring stiffness, value for `sf` = 0 and for the standstill spring |
+| `spring_stiffness_high` | 900.0 | Centring stiffness for `sf` = 1 |
+| `angle_softsat_deg` | 16.0 | Angle at which the centring force starts to level off |
+| `damper_low` | 32.0 | Damping, value for `sf` = 0 and at standstill |
+| `damper_high` | 62.0 | Damping for `sf` = 1 |
+| `velocity_damping_gain` | 2.0 | Extra damping for fast wheel movements |
+| `velocity_damping_threshold_deg_s` | 30.0 | Wheel speed above which it acts |
+| `friction_static` | 750.0 | Friction near zero velocity (Stribeck model) |
+| `friction_coulomb` | 420.0 | Friction at higher velocity |
+| `friction_vs_deg_s` | 18.0 | Width of the transition between the two |
+| `friction_smooth_deg_s` | 10.0 | Smooths the sign change at zero velocity |
+| `standstill_speed_kmh` | 5.0 | Below this vehicle speed the standstill formula applies |
+| `full_force_speed_kmh` | 40.0 | From this vehicle speed on, `sf` is 1 |
+| `standstill_factor` | 0.15 | Value of `sf` at `standstill_speed_kmh`; also scales the standstill spring |
+| `min_wheel_velocity_deg_s` | 20.0 | Wheel speed from which `hold_angle` follows the wheel |
+| `lateral_ff_enabled` | True | Switches the lateral component |
+| `lateral_ff_gain` | 1050.0 | Force per m/s^2 of lateral acceleration |
+| `lateral_ff_max_force` | 8000.0 | Limit of the lateral component |
+| `total_max_force` | 30000.0 | Limit of the sum |
+| `final_slew_rate` | 88000.0 | Largest force change per second |
+| `dt_min` | 0.0001 | Lower limit in s for the time step in the slew limiter |
+| `dt_max` | 0.05 | Upper limit in s for the same time step |
 
 ---
 
 ## 3. ThresholdTakeoverModel
 
-**File:** `domain/algorithms/takeover_detection/threshold_takeover_model.py`  
-**Configuration:** `ThresholdDetectorConfig`  
-**Activated by:** `TakeoverStrategy.THRESHOLD`
+Detects driver interventions from the steering error, the pedals and the motion of the
+wheel.
 
-Detects driver interventions from the steering-angle error and the pedal values. Writes the result into `context.flags` (no return value).
-
-### Takeover levels
-
-| Level | Trigger | Effect |
+| Level | Meaning | Effect |
 |---|---|---|
-| `NONE` | No intervention | Normal operation, no state transition |
-| `SOFT_ACCEL` | `soft_accel_threshold < pedal < hard_accel_threshold` | No state transition; `sim_accel_override` set proportional to the pedal |
-| `HARD` | Full throttle, brake or steering resistance | State transition → `DRIVER_OVERRIDE` |
+| `NONE` | no intervention | none |
+| `SOFT_ACCEL` | light throttle | no state change; the driver's throttle is passed on as `sim_accel_override` |
+| `HARD` | takeover | `AUTOMATED_DRIVING` -> `DRIVER_OVERRIDE` |
 
-### Priority of the HARD triggers (first matching condition wins)
+The `SOFT_ACCEL` share rises linearly from 0 at `soft_accel_threshold` to 1 at
+`hard_accel_threshold`.
 
-1. `|angle_error| > max_angle_error_abs_deg` → `ABS_ANGLE`
-2. `|angle_error| > max_angle_error_deg` **and** `|vel_error| > max_vel_error_deg_s` → `DYN_RESISTANCE`
-3. `brake > brake_takeover_threshold` → `BRAKE_PEDAL`
-4. `accelerator ≥ hard_accel_threshold` → `FULL_THROTTLE`
-5. `|torque_estimate| > torque_hard_threshold` (when `torque_hard_threshold > 0`) → `TORQUE_OVERRIDE`
+### Channels
 
-### Parameters
+The first matching condition wins. The errors are absolute differences between the wheel
+and the **effective** target.
 
-| Parameter | Default | Description |
+| Order | Condition | `takeover_reason` |
 |---|---|---|
-| `max_angle_error_deg` | 5.0 | Combined threshold (with velocity condition) for `DYN_RESISTANCE` |
-| `max_angle_error_abs_deg` | 10.0 | Absolute angle threshold (standalone) for `ABS_ANGLE` |
-| `abs_angle_release_deg` | 8.0 | Hysteresis on the `ABS_ANGLE` channel: once latched, the channel only releases when `|angle_error|` drops below this value. `0.0` disables the hysteresis (legacy single-threshold behaviour). |
-| `max_vel_error_deg_s` | 50.0 | Velocity condition for `DYN_RESISTANCE` |
-| `soft_accel_threshold` | 0.05 | Lower bound for soft accel (5% throttle) |
-| `hard_accel_threshold` | 0.95 | Lower bound for hard takeover (95% throttle) |
-| `brake_takeover_threshold` | 0.10 | Brake-pedal step for hard takeover |
-| `startup_grace_cycles` | 100 | Cycles after entering AUTOMATED with no takeover detection |
-| `hard_enter_cycles` | 10 (100 ms) | Consecutive HARD cycles required before the latch engages |
-| `hard_exit_cycles` | 20 (200 ms) | Consecutive non-HARD cycles required before the latch releases |
-| `soft_enter_cycles` | 5 (50 ms) | Same for the SOFT_ACCEL channel enter |
-| `soft_exit_cycles` | 10 (100 ms) | Same for the SOFT_ACCEL channel exit |
-| `torque_hard_threshold` | 20000.0 | `TORQUE_OVERRIDE` HARD channel: fires when `\|torque_estimate\| > threshold`; `0.0` disables the channel |
+| 1 | angle error > `max_angle_error_abs_deg` | `ABS_ANGLE` |
+| 2 | angle error > `max_angle_error_deg` **and** velocity error > `max_vel_error_deg_s` | `DYN_RESISTANCE` |
+| 3 | brake > `brake_takeover_threshold` | `BRAKE_PEDAL` |
+| 4 | throttle >= `hard_accel_threshold` | `FULL_THROTTLE` |
+| 5 | proxy value > `torque_hard_threshold` | `TORQUE_OVERRIDE` (see [`safety.md`](safety.md#torque_override-channel)) |
+| 6 | throttle > `soft_accel_threshold` | `SOFT_ACCEL` |
 
-Cycle-count values above are 100 Hz reference counts. The application scales
-them at runtime to preserve their wall-clock durations at the selected loop
-frequency; the values saved in profile JSON are not rewritten.
+Channels 1 to 5 are HARD. All of them are active in all target modes.
 
-> **Note on `ThresholdTakeoverModel` vs `ThresholdDetectorConfig` defaults:** The `ThresholdTakeoverModel` dataclass has lower constructor defaults (`max_angle_error_abs_deg=10.0`, `max_vel_error_deg_s=150.0`, `torque_hard_threshold=0.0`). When the model is built through a `RunProfile`, the **`ThresholdDetectorConfig`** values in the table above are used. The lower class-level defaults exist for direct unit-test instantiation without a `RunProfile`.
+### Debounce, hysteresis and grace
 
-### Grace period
+- **Debounce:** a HARD condition must hold for `hard_enter_cycles` consecutive cycles. The
+  channel may change during that time; the last one is reported.
+- **Hysteresis:** once crossed, `ABS_ANGLE` stays active until the error falls below
+  `abs_angle_release_deg`.
+- **Startup grace:** for the first `startup_grace_cycles` cycles of `AUTOMATED_DRIVING`,
+  also after every re-engage, nothing is detected and `takeover_reason` is `GRACE_PERIOD`.
+  This prevents false takeovers while the PID still builds up torque. It also means that
+  the driver cannot take over by steering or braking, see
+  [`safety.md`](safety.md#known-limitations).
 
-The detector ignores the first `startup_grace_cycles` cycles after entering `AUTOMATED_DRIVING`. Prevents false triggers right after re-engage while the PID is still building up torque.
+### Parameters of the detector
 
-### Interaction with the safety watchdog (C1, C2, B3)
+| Parameter | Default | Meaning |
+|---|---|---|
+| `max_angle_error_abs_deg` | 10.0 deg | `ABS_ANGLE` threshold |
+| `abs_angle_release_deg` | 8.0 deg | `ABS_ANGLE` release; 0.0 disables the hysteresis |
+| `max_angle_error_deg` | 5.0 deg | `DYN_RESISTANCE`, angle part |
+| `max_vel_error_deg_s` | 50.0 deg/s | `DYN_RESISTANCE`, velocity part |
+| `brake_takeover_threshold` | 0.10 | Brake pedal, 0 to 1 |
+| `hard_accel_threshold` | 0.95 | Throttle for `FULL_THROTTLE`, 0 to 1 |
+| `soft_accel_threshold` | 0.05 | Throttle for `SOFT_ACCEL`, 0 to 1 |
+| `startup_grace_cycles` | 100 | 1 s without detection |
+| `hard_enter_cycles` | 10 | 100 ms until HARD latches |
+| `hard_exit_cycles` | 20 | 200 ms until HARD releases. Has no effect after a takeover, because the detector is reset when the automated states are left |
+| `soft_enter_cycles` | 5 | 50 ms until `SOFT_ACCEL` latches |
+| `soft_exit_cycles` | 10 | 100 ms until `SOFT_ACCEL` releases |
+| `torque_hard_threshold` | 20000.0 | `TORQUE_OVERRIDE` threshold in proxy units; 0.0 disables the channel |
+| `estimator_angle_gain` | 100.0 | Proxy weight of the angle error |
+| `estimator_vel_gain` | 40.0 | Proxy weight of the velocity error |
+| `estimator_accel_gain` | 5.0 | Proxy weight of the wheel acceleration |
+| `estimator_accel_noise_floor_deg_s2` | 0.0 deg/s^2 | Subtracted from the size of the acceleration; smaller values count as 0 |
+| `estimator_tau` | 0.05 s | Time constant of the low-pass filter |
+| `estimator_deadband_deg` | 2.0 deg | Angle error below this counts as 0 |
+| `estimator_deadband_vel_deg_s` | 20.0 deg/s | Velocity error below this counts as 0 |
 
-The watchdog is a **backup** safety net; the takeover detector must always react first so that driver intervention is reported as `DRIVER_OVERRIDE` rather than escalated to `FAULT`. Three specific interactions matter:
-
-**C1 – Torque Direction Mismatch (suppressed during intervention):** C1 fires when torque and wheel velocity are in opposite directions for `mismatch_max_cycles` consecutive cycles. While the driver is actively fighting the PID this is the *expected* closed-loop behaviour, so C1 is skipped when `takeover_detected = True` or `takeover_level = SOFT_ACCEL`. `validate_profile()` warns about a C1 race only when `max_vel_error_deg_s > mismatch_velocity_threshold` **and** `torque_hard_threshold == 0.0`. With the defaults (`max_vel_error_deg_s = 50 deg/s`, `mismatch_velocity_threshold = 50 deg/s`, `torque_hard_threshold = 20000.0`) that warning condition is not met.
-
-**C2 – Runaway Angle (suppressed during intervention):** C2 fires when the observed wheel-angle drift rate against the torque direction exceeds its threshold for `runaway_max_cycles` equivalent cycles. Elapsed time between angle changes is accounted for, so identical readings from a slower source do not reset the budget on every faster control-loop poll; a gap longer than twice the last observed change interval resets it. Like C1, C2 is skipped during driver intervention. The invariant is: `ABS_ANGLE` latches before C2 fires. With 100 Hz reference defaults (`max_angle_error_abs_deg = 10 deg`, `runaway_angle_rate_deg = 1.5 deg/cycle`, `runaway_max_cycles = 20`, `hard_enter_cycles = 10`): ABS_ANGLE latches in at most `ceil(10/1.5) + 10 = 17` cycles, within the C2 budget of 20 cycles. Runtime cycle counts and per-cycle angle thresholds scale with the selected rate.
-
-**B3 – Torque vs. Stall (static-grip race):** B3 fires after `stall_max_cycles = 50` cycles (500 ms) when high torque is applied but the wheel does not move — it is **not** suppressed during intervention because a held wheel under high torque is a genuine pinch risk. With `torque_hard_threshold > 0` the `TORQUE_OVERRIDE` channel catches this scenario first (within `hard_enter_cycles = 10` cycles, 100 ms) and routes it to `DRIVER_OVERRIDE` rather than FAULT. With the default `torque_hard_threshold = 20000.0` the channel is armed. Setting it to `0.0` disables the channel and leaves B3 as the only protection, with its 500 ms latency escalating straight to FAULT.
+The `ThresholdTakeoverModel` class has other defaults in its constructor. They only apply
+when you create it directly, for example in a unit test. A session always uses
+`ThresholdDetectorConfig`.
