@@ -89,7 +89,7 @@ class TestStaleSampleAge:
 
 
 # =================================================================
-# Per-session fault counter + watchdog_debug publishing (issues #2, #7)
+# Per-session fault counter + counter snapshot (issues #2, #7)
 # =================================================================
 
 class TestObservability:
@@ -114,14 +114,48 @@ class TestObservability:
         assert ctx.flags.safety_request_shutdown is True
         assert wd.snapshot()["fault_count"] >= 1
 
-    def test_watchdog_debug_published_on_context(self, ctx, fast_config):
+    def test_snapshot_contains_all_counters(self, ctx, fast_config):
+        """Telemetry turns every key into a ``wd_*`` column."""
         wd = SafetyWatchdog(config=fast_config)
         _warm_up(wd, ctx)
 
         _check_wd(wd, ctx, _make_cmd())
 
-        assert ctx.watchdog_debug["loop_overrun_count"] == 0
-        assert "fault_count" in ctx.watchdog_debug
+        assert wd.snapshot() == {
+            "loop_overrun_count": 0,
+            "stale_sim_count": 0,
+            "endstop_count": 0,
+            "stall_count": 0,
+            "mismatch_count": 0,
+            "runaway_count": 0,
+            "stuck_fault_count": 0,
+            "fault_count": 0,
+        }
+
+    def test_counter_keeps_rising_and_fires_again_above_limit(self, ctx, fast_config):
+        wd = SafetyWatchdog(config=fast_config)
+        _warm_up(wd, ctx)
+
+        ctx.dt_raw = 1.0
+        for _ in range(5):  # limit is 3
+            _check_wd(wd, ctx, _make_cmd())
+
+        assert wd.snapshot()["loop_overrun_count"] == 5
+        assert wd.snapshot()["fault_count"] == 3
+
+    def test_fault_freezes_counters_of_later_checks(self, ctx, fast_config):
+        wd = SafetyWatchdog(config=fast_config)
+        _warm_up(wd, ctx)
+
+        ctx.wheel.velocity = 1.0
+        for _ in range(2):  # limit is 3
+            _check_wd(wd, ctx, _make_cmd(torque=20000.0))
+        # B1 fires first; the stall condition of B3 no longer holds.
+        ctx.wheel.velocity = 50.0
+        _check_wd(wd, ctx, _make_cmd(torque=35000.0))
+
+        assert ctx.flags.safety_reason == SafetyFault.TORQUE_EXCEEDED
+        assert wd.snapshot()["stall_count"] == 2
 
 
 # =================================================================
