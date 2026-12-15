@@ -223,3 +223,48 @@ def test_rotate_preserves_buffers_when_flush_fails(
     # ...and the cached run dir is kept so the next attempt targets
     # the same allocated directory (no need to spin up a fresh one).
     assert writer.run_dir is not None
+
+
+# =================================================================
+# Shared clock of telemetry.csv and events.csv
+# =================================================================
+
+def test_event_and_telemetry_times_share_one_clock(monkeypatch) -> None:
+    """Times must match although the loggers are created at different moments."""
+    import time
+
+    from application.app_builder import build
+    from application.control_loop import ControlLoop
+    from application.control_loop_runtime import ControlLoopRuntime
+    from config.run_profile import RunProfile
+
+    now = [100.0]
+    monkeypatch.setattr(time, "perf_counter", lambda: now[0])
+    profile = RunProfile()
+    components = build(profile)
+    now[0] += 0.4  # start-up work between the two loggers
+    runtime = ControlLoopRuntime.for_profile(profile)
+    loop = ControlLoop(components, runtime=runtime)
+
+    now[0] += 1.0
+    _log_one_frame(components.logger)
+    runtime.event_logger.log("state_change", frame=0)
+
+    assert components.logger.data_buffer[0]["time"] == runtime.event_logger.events[0]["time"] == 1.4
+    del loop
+
+
+def test_rotation_keeps_the_shared_clock(monkeypatch, tmp_path) -> None:
+    """After a rotation both files start again with the same origin."""
+    import time
+
+    from config.run_profile import RunProfile
+
+    ticks = iter(range(1000))
+    monkeypatch.setattr(time, "perf_counter", lambda: float(next(ticks)))
+    data_logger, event_logger = DataLogger(), EventLogger()
+    writer = RunArtefactWriter(RunProfile())
+
+    writer.rotate(data_logger, event_logger)
+
+    assert event_logger._start_time == data_logger.start_time

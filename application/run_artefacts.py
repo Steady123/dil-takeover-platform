@@ -90,6 +90,7 @@ class RunArtefactWriter:
 
         data_logger.reset()
         event_logger.reset()
+        event_logger.sync_clock(data_logger.start_time)
 
         return finalised
 

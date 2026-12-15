@@ -313,3 +313,12 @@ def test_profile_from_mapping_loads_audio_cues() -> None:
     assert profile.audio_cues.indicator.volume == pytest.approx(0.7)
     assert profile.audio_cues.fault_warning.file_path == "C:/tmp/fault.mp3"
     assert profile.audio_cues.fault_warning.cooldown_s == pytest.approx(1.5)
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "utf-16"])
+def test_load_profile_accepts_windows_text_encodings(tmp_path, encoding):
+    """PowerShell and Windows editors save JSON with a BOM or as UTF-16."""
+    path = tmp_path / "profile.json"
+    path.write_text(json.dumps({"telemetry": {"file": "runs/manual.csv"}}), encoding=encoding)
+
+    assert load_profile(path).telemetry_file == "runs/manual.csv"

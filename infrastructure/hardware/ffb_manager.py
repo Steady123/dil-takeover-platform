@@ -1,4 +1,6 @@
 """FFBManager: maps an :class:`FFBCommand` onto the individual SDL2 haptic effects."""
+import math
+
 from config import HardwareConfig
 from core.results import FFBCommand
 from infrastructure.hardware.sdl2_wrapper import SDL2Wrapper
@@ -86,8 +88,11 @@ class FFBManager:
             constant_force: Float torque command from the control pipeline.
 
         Returns:
-            Integer torque value after inversion and safety clamping.
+            Integer torque value after inversion and safety clamping. A value
+            that is not finite gives 0: min/max would turn NaN into full force.
         """
+        if not math.isfinite(constant_force):
+            return 0
         raw = constant_force * HardwareConfig.INVERT_FFB_AXIS
         limit = HardwareConfig.MAX_SAFE_TORQUE_COMMAND
         safe = max(-limit, min(limit, raw))
