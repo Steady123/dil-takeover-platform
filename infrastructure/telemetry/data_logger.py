@@ -205,9 +205,7 @@ class DataLogger:
             COL.SIM_EFFECTIVE_TARGET_ANGLE: round(sim.effective_target_angle, self._R_ANGLE),
             COL.SIM_EFFECTIVE_TARGET_VELOCITY: round(sim.effective_target_velocity, self._R_VEL),
             COL.SIM_VEHICLE_GAS: round(sim.vehicle_gas, self._R_CMD),
-            COL.SIM_SELECTOR_CTRL: (
-                int(sim.selector_ctrl) if sim.selector_ctrl is not None else None
-            ),
+            COL.SIM_SELECTOR_CTRL: _opt_int(sim.selector_ctrl),
             COL.SIM_SELECTOR_CTRL_LABEL: _selector_label(sim.selector_ctrl),
             COL.SIM_DISTANCE_FROM_START_M: round(sim.distance_from_start_m, self._R_CMD),
             COL.SIM_IS_ACTIVE: int(sim.is_active),
@@ -223,42 +221,16 @@ class DataLogger:
             COL.SIM_VEHICLE_SPEED: round(sim.vehicle_speed, self._R_CMD),
             COL.SIM_HEADING_ERROR_RAD: round(sim.heading_error_rad, self._R_CMD),
             COL.SIM_ROAD_LAT_SLOPE_RAD: round(sim.road_lat_slope_rad, self._R_CMD),
-            COL.SIM_INDICATOR_LEFT: (
-                int(sim.indicator_left) if sim.indicator_left is not None else None
-            ),
-            COL.SIM_INDICATOR_RIGHT: (
-                int(sim.indicator_right) if sim.indicator_right is not None else None
-            ),
-            COL.SIM_SPEED_LIMIT_M_S: (
-                round(sim.speed_limit_m_s, self._R_CMD)
-                if sim.speed_limit_m_s is not None else None
-            ),
-            COL.SIM_LANE_RIGHT_TYPE: (
-                int(sim.lane_right_type) if sim.lane_right_type is not None else None
-            ),
-            COL.SIM_LANE_RIGHT_WIDTH_M: (
-                round(sim.lane_right_width_m, self._R_CMD)
-                if sim.lane_right_width_m is not None else None
-            ),
-            COL.SIM_LANE_LEFT_TYPE: (
-                int(sim.lane_left_type) if sim.lane_left_type is not None else None
-            ),
-            COL.SIM_LANE_LEFT_WIDTH_M: (
-                round(sim.lane_left_width_m, self._R_CMD)
-                if sim.lane_left_width_m is not None else None
-            ),
-            COL.SIM_OBJ_LEFT_DIST_M: (
-                round(sim.obj_left_dist_m, self._R_CMD)
-                if sim.obj_left_dist_m is not None else None
-            ),
-            COL.SIM_OBJ_CENTER_DIST_M: (
-                round(sim.obj_center_dist_m, self._R_CMD)
-                if sim.obj_center_dist_m is not None else None
-            ),
-            COL.SIM_OBJ_RIGHT_DIST_M: (
-                round(sim.obj_right_dist_m, self._R_CMD)
-                if sim.obj_right_dist_m is not None else None
-            ),
+            COL.SIM_INDICATOR_LEFT: _opt_int(sim.indicator_left),
+            COL.SIM_INDICATOR_RIGHT: _opt_int(sim.indicator_right),
+            COL.SIM_SPEED_LIMIT_M_S: _opt_round(sim.speed_limit_m_s, self._R_CMD),
+            COL.SIM_LANE_RIGHT_TYPE: _opt_int(sim.lane_right_type),
+            COL.SIM_LANE_RIGHT_WIDTH_M: _opt_round(sim.lane_right_width_m, self._R_CMD),
+            COL.SIM_LANE_LEFT_TYPE: _opt_int(sim.lane_left_type),
+            COL.SIM_LANE_LEFT_WIDTH_M: _opt_round(sim.lane_left_width_m, self._R_CMD),
+            COL.SIM_OBJ_LEFT_DIST_M: _opt_round(sim.obj_left_dist_m, self._R_CMD),
+            COL.SIM_OBJ_CENTER_DIST_M: _opt_round(sim.obj_center_dist_m, self._R_CMD),
+            COL.SIM_OBJ_RIGHT_DIST_M: _opt_round(sim.obj_right_dist_m, self._R_CMD),
         }
 
     def _row_wheel(self, wheel) -> dict:
@@ -288,20 +260,11 @@ class DataLogger:
             COL.FFB_DAMPER_COEFF: ffb.damper_coeff,
             COL.FFB_FRICTION_COEFF: ffb.friction_coeff,
             COL.FFB_SINE_AMPLITUDE: ffb.sine_amplitude,
-            COL.SIM_ACCEL_CMD: (
-                round(command.sim_accel_cmd, self._R_CMD)
-                if command.sim_accel_cmd is not None else None
-            ),
-            COL.SIM_BRAKE_CMD: (
-                round(command.sim_brake_cmd, self._R_CMD)
-                if command.sim_brake_cmd is not None else None
-            ),
+            COL.SIM_ACCEL_CMD: _opt_round(command.sim_accel_cmd, self._R_CMD),
+            COL.SIM_BRAKE_CMD: _opt_round(command.sim_brake_cmd, self._R_CMD),
             COL.SIM_SELECTOR_CMD: command.sim_selector_cmd,
             COL.SIM_SELECTOR_CMD_LABEL: _selector_label(command.sim_selector_cmd),
-            COL.SIM_ACCEL_OVERRIDE: (
-                round(command.sim_accel_override, self._R_CMD)
-                if command.sim_accel_override is not None else None
-            ),
+            COL.SIM_ACCEL_OVERRIDE: _opt_round(command.sim_accel_override, self._R_CMD),
         }
 
     def _row_takeover_and_safety(self, flags) -> dict:
@@ -382,3 +345,13 @@ def _selector_label(value: int | None) -> str:
     if value is None:
         return "NONE"
     return _SELECTOR_LABELS.get(int(value), str(int(value)))
+
+
+def _opt_int(value: float | None) -> int | None:
+    """Return ``value`` as ``int``, or ``None`` (an empty CSV cell) if there is no value."""
+    return None if value is None else int(value)
+
+
+def _opt_round(value: float | None, digits: int) -> float | None:
+    """Return ``value`` rounded to ``digits``, or ``None`` (an empty CSV cell) if there is no value."""
+    return None if value is None else round(value, digits)

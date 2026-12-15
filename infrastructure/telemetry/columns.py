@@ -2,9 +2,12 @@
 
 Single source of truth for the column-name contract between the telemetry
 producer (:mod:`infrastructure.telemetry.data_logger`) and the offline
-consumers (``tools/plots/_loader.py`` and the analysis tools). Renaming or
-adding a stable preamble column should happen here, once, instead of in a
-dozen plotters.
+consumers (``tools/plots/_loader.py`` and the analysis tools). Renaming a
+stable preamble column should happen here, once, instead of in a dozen
+plotters. A new column needs changes in other files too, see "Adding a context
+field or telemetry column" in ``docs/extending.md``. The test
+``tests/infrastructure/test_telemetry_columns.py`` checks that the constants,
+the logged row and ``docs/telemetry_columns.md`` agree.
 
 Dynamically named column families (``dbg_*``, ``to_*``, ``wd_*``,
 ``blend_*``, ``ffbq_*``) are produced from runtime debug dictionaries and are
@@ -18,7 +21,11 @@ from typing import Final
 
 
 class TelemetryColumns:
-    """Names of the stable telemetry CSV columns (declaration order = CSV order)."""
+    """Names of the stable telemetry CSV columns.
+
+    The order in the CSV file is the order of the entries in the ``_row_*``
+    methods of ``DataLogger``, not the order of declaration here.
+    """
 
     # --- Timing & state ---------------------------------------------------
     TIME: Final = "time"
