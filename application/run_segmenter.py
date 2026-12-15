@@ -1,19 +1,15 @@
 """Helpers that decide when state-machine transitions should finalize run dirs."""
 from __future__ import annotations
 
-from core.enums import SystemState
+from core.enums import AUTO_STATES, MANUAL_STATES, SystemState
 
 _INACTIVE_STATES: frozenset[SystemState] = frozenset({
     SystemState.INIT,
     SystemState.IDLE,
 })
 
-_RECORDED_STATES: frozenset[SystemState] = frozenset({
-    SystemState.AUTOMATED_DRIVING,
-    SystemState.MANUAL_DRIVING,
-    SystemState.DRIVER_OVERRIDE,
-    SystemState.RE_ENGAGING,
-})
+# FAULT is deliberately not in here: FAULT -> IDLE must not close the run. The state is still logged.
+_RECORDED_STATES: frozenset[SystemState] = AUTO_STATES | MANUAL_STATES
 
 
 def is_session_end_transition(

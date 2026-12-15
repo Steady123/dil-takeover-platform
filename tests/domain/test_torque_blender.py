@@ -2,6 +2,8 @@
 
 Deterministisch: Nutzt explizites dt statt time.sleep().
 """
+from dataclasses import fields
+
 import pytest
 
 from core.enums import SystemState
@@ -190,3 +192,46 @@ class TestTorqueBlenderEdgeCases:
         for _ in range(20):
             result = blender.blend(SystemState.MANUAL_DRIVING, _make_cmd(torque=0.0), dt=DT)
         assert result.ffb.constant_force == pytest.approx(0, abs=100)
+
+
+# =================================================================
+# Command fields
+# =================================================================
+
+def _command_with_distinct_values() -> ControlCommand:
+    """Give every field a value of its own, including fields that are added later."""
+    ffb = FFBCommand(**{f.name: 100 + i for i, f in enumerate(fields(FFBCommand))})
+    others = {f.name: 1 + i for i, f in enumerate(fields(ControlCommand)) if f.name != "ffb"}
+    return ControlCommand(ffb=ffb, **others)
+
+
+class TestTorqueBlenderKeepsCommand:
+
+    def test_every_other_field_survives_a_transition(self):
+        """Only constant_force is blended; all other fields pass through."""
+        blender = TorqueBlender(blend_time_s=0.5)
+        command = _command_with_distinct_values()
+        result = blender.blend(SystemState.AUTOMATED_DRIVING, command, dt=DT)
+
+        assert result.ffb.constant_force == 0.0
+        for f in fields(FFBCommand):
+            if f.name != "constant_force":
+                assert getattr(result.ffb, f.name) == getattr(command.ffb, f.name), f.name
+        for f in fields(ControlCommand):
+            if f.name != "ffb":
+                assert getattr(result, f.name) == getattr(command, f.name), f.name
+
+    def test_every_field_survives_without_a_blend(self):
+        """Without an active blend the command keeps all its values."""
+        blender = TorqueBlender(blend_time_s=0.0)
+        command = _command_with_distinct_values()
+        assert blender.blend(SystemState.AUTOMATED_DRIVING, command, dt=DT) == command
+
+    def test_input_command_is_not_changed_or_shared(self):
+        """Later stages write into the result, not into the command of the strategy."""
+        blender = TorqueBlender(blend_time_s=0.5)
+        command = _command_with_distinct_values()
+        result = blender.blend(SystemState.AUTOMATED_DRIVING, command, dt=DT)
+        result.ffb.sine_amplitude = -1
+        result.sim_steering_cmd = -1.0
+        assert command == _command_with_distinct_values()
