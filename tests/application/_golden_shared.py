@@ -118,7 +118,7 @@ class ScriptedSession:
     def __init__(self, profile: RunProfile, monkeypatch: pytest.MonkeyPatch, *, write_run_dir: bool = False):
         """Build the session. The clock has to be patched before ``build()`` reads it."""
         self.cycle = 0
-        monkeypatch.setattr(time, "perf_counter", lambda: _CLOCK_START_S + self.cycle * SystemConfig.LOOP_DT)
+        monkeypatch.setattr(time, "perf_counter", lambda: _CLOCK_START_S + self.cycle / SystemConfig.LOOP_HZ)
 
         self.components = build(_without_devices(profile))
         self._read_wheel = self.components.wheel.update_context
