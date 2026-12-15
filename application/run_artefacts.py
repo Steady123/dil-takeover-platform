@@ -47,27 +47,35 @@ class RunArtefactWriter:
         data_logger: DataLogger,
         event_logger: EventLogger,
     ) -> bool:
-        """Flush buffered artefacts and make the final files read-only."""
+        """Flush buffered artefacts and make the final files read-only.
+
+        Returns:
+            ``False`` if a file could not be written. The buffers are kept, so that a
+            later call can save the complete run.
+        """
         if data_logger.frame_count == 0:
             return True
         try:
-            self._ensure_run_dir()
-            if self._run_dir is None or self._final_path is None:
-                logger.error(
-                    "telemetry save skipped: run directory could not be resolved",
-                )
-                return False
-            telemetry_path = self._final_path
-            data_logger.save_to_csv(str(telemetry_path))
-            events_path = self._run_dir / "events.csv"
-            event_logger.save_to_csv(events_path)
+            run_dir = self._ensure_run_dir()
+            events_path = run_dir / "events.csv"
+            try:
+                data_logger.save_to_csv(str(self._final_path))
+            finally:
+                # The small events file often still fits when telemetry does not.
+                event_logger.save_to_csv(events_path)
 
-            # Lock artefacts read-only to protect experiment records.
-            for artefact in (telemetry_path, events_path):
+            # Lock artefacts read-only to protect experiment records. Only after both
+            # files are complete: a retry has to be able to overwrite the first attempt.
+            for artefact in (self._final_path, events_path):
                 self._make_read_only(Path(artefact))
             return True
-        except Exception as e:  # noqa: BLE001 -- best-effort logging only
-            logger.error("Error while saving telemetry: %s", e)
+        except Exception as e:  # noqa: BLE001 -- teardown and control loop must go on
+            logger.error(
+                "Could not save the run to %s: %s. %d frames and %d events are only in memory: "
+                "the next successful attempt saves them, otherwise they are lost at program end.",
+                self._run_dir or "a new run directory", e,
+                data_logger.frame_count, len(event_logger.events),
+            )
             return False
 
     def rotate(

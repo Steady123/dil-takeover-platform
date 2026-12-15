@@ -1,6 +1,9 @@
 """Tests for artefact rotation, logger resets and final flushes."""
 from __future__ import annotations
 
+import csv
+import errno
+import stat
 from pathlib import Path
 
 import pytest
@@ -196,33 +199,89 @@ def test_finalize_returns_true_when_nothing_to_flush(
     assert writer.finalize(DataLogger(), EventLogger()) is True
 
 
-def test_rotate_preserves_buffers_when_flush_fails(
+def _fill_disk_for(monkeypatch: pytest.MonkeyPatch, column: str) -> None:
+    """Make the CSV that has ``column`` run out of disk space after one row."""
+
+    class _FullDiskWriter(csv.DictWriter):
+        def writerows(self, rows):
+            if column in self.fieldnames:
+                super().writerows(rows[:1])
+                raise OSError(errno.ENOSPC, "No space left on device")
+            super().writerows(rows)
+
+    monkeypatch.setattr(csv, "DictWriter", _FullDiskWriter)
+
+
+def _is_read_only(path: Path) -> bool:
+    return not path.stat().st_mode & stat.S_IWUSR
+
+
+def _read_rows(path: Path) -> list[dict]:
+    with path.open(newline="", encoding="utf-8") as fh:
+        return list(csv.DictReader(fh))
+
+
+@pytest.mark.parametrize("failing_column", ["state", "kind"], ids=["telemetry", "events"])
+def test_full_disk_keeps_the_run_and_the_next_rotation_saves_it(
     _isolate_runs_root: Path,
     monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    failing_column: str,
 ) -> None:
-    """A failed flush must not silently drop buffered telemetry."""
+    """A partly written file must neither drop buffered rows nor block the next attempt."""
     writer = RunArtefactWriter(_carmaker_profile())
     dl = DataLogger()
     el = EventLogger()
+    for _ in range(3):
+        _log_one_frame(dl)
+    el.log("manual", "a")
+    el.log("manual", "b")
+
+    with monkeypatch.context() as full_disk:
+        _fill_disk_for(full_disk, failing_column)
+        assert writer.rotate(dl, el) is None
+
+    run_dir = writer.run_dir
+    assert run_dir is not None
+    assert (dl.frame_count, len(dl.data_buffer), len(el.events)) == (3, 3, 2)
+    assert not _is_read_only(run_dir / "telemetry.csv")
+    assert str(run_dir) in caplog.text
+    assert "3 frames and 2 events" in caplog.text
+
+    # Recording continues in the same buffers until the next attempt.
     _log_one_frame(dl)
-    el.log("manual", "x")
+    el.log("manual", "c")
+    assert writer.rotate(dl, el) == run_dir
 
-    # Force the underlying CSV write to raise so finalize() returns False.
-    def _boom(*_args, **_kwargs):
-        raise OSError("disk full (simulated)")
+    telemetry = _read_rows(run_dir / "telemetry.csv")
+    events = _read_rows(run_dir / "events.csv")
+    assert [row["frame"] for row in telemetry] == ["0", "1", "2", "3"]
+    assert [row["details"] for row in events] == ["a", "b", "c"]
+    assert _is_read_only(run_dir / "telemetry.csv")
+    assert _is_read_only(run_dir / "events.csv")
+    assert list(_isolate_runs_root.iterdir()) == [run_dir]
+    assert (dl.frame_count, el.events) == (0, [])
 
-    monkeypatch.setattr(DataLogger, "save_to_csv", _boom)
 
-    finalised = writer.rotate(dl, el)
+def test_full_disk_at_shutdown_does_not_stop_the_teardown(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The simulator is shut down after the artefacts, so a write error must not escape."""
+    from application.app_builder import build
+    from application.control_loop import ControlLoop
 
-    # Flush failed -> rotate() reports no run dir was written...
-    assert finalised is None
-    # ...buffers are preserved so the data has another chance to land...
-    assert dl.frame_count == 1
-    assert len(el.events) == 1
-    # ...and the cached run dir is kept so the next attempt targets
-    # the same allocated directory (no need to spin up a fresh one).
-    assert writer.run_dir is not None
+    components = build(RunProfile())
+    loop = ControlLoop(components)
+    _log_one_frame(components.logger)
+    simulator_shutdowns: list[bool] = []
+    monkeypatch.setattr(components.simulator, "shutdown", lambda: simulator_shutdowns.append(True))
+    _fill_disk_for(monkeypatch, "state")
+
+    assert loop._artefacts.rotate(components.logger, loop._event_logger) is None
+    loop.shutdown()
+
+    assert simulator_shutdowns == [True]
+    # The events are small and may still fit, so they are written all the same.
+    assert (loop._artefacts.run_dir / "events.csv").is_file()
+    assert components.logger.frame_count == 1
 
 
 # =================================================================

@@ -91,25 +91,25 @@ class DataLogger:
         self._frame_count += 1
 
     def save_to_csv(self, filepath: str = "telemetry_run_01.csv") -> None:
-        """Write the RAM buffer to disk."""
+        """Write the RAM buffer to disk.
+
+        Raises:
+            OSError: If the file cannot be written completely. The buffer is unchanged.
+        """
         if not self.data_buffer:
             logger.info("No data to save.")
             return
 
         fieldnames = self._collect_fieldnames(self.data_buffer)
 
-        try:
-            with open(filepath, 'w', newline='', encoding='utf-8') as output_file:
-                writer = csv.DictWriter(output_file, fieldnames=fieldnames,
-                                        extrasaction='ignore')
-                writer.writeheader()
-                writer.writerows(self.data_buffer)
+        with open(filepath, 'w', newline='', encoding='utf-8') as output_file:
+            writer = csv.DictWriter(output_file, fieldnames=fieldnames,
+                                    extrasaction='ignore')
+            writer.writeheader()
+            writer.writerows(self.data_buffer)
 
-            logger.info("Telemetry saved: %d frames written to %s",
-                        self._frame_count, filepath)
-
-        except OSError as e:
-            logger.error("Failed to save telemetry: %s", e)
+        logger.info("Telemetry saved: %d frames written to %s",
+                    self._frame_count, filepath)
 
     def _collect_fieldnames(self, rows: list[dict]) -> list[str]:
         """Return the merged field list with the L3 ordering policy."""

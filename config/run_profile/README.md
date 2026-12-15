@@ -494,6 +494,16 @@ memory and written when the run ends: when the simulation stops, or when you end
 the program with Ctrl+C. If the program is killed, the data of the current run
 is lost. `telemetry.csv` and `events.csv` are set to read-only.
 
+If the files cannot be written, for example because the disk is full, the
+console shows an error. The data stays in memory, and the program tries again
+when the simulation stops the next time and when you end the program. Free some
+disk space before you end the program: the data is lost if the last attempt
+fails. A `telemetry.csv` that is not read-only may be incomplete.
+
+Recording continues after a failed attempt, so one run directory can then contain
+several drives, separated by a gap in the `time` column. Split such a run before
+you calculate KPIs.
+
 Any other value is used as a fixed file path. Avoid this for experiments:
 
 - No `run_metadata.json` and no `profile.json` are written, so `--participant`
