@@ -125,6 +125,8 @@ def _build_display(profile: RunProfile) -> object:
         return NullDisplay()
     if mode == DisplayMode.CONSOLE:
         return ConsoleDisplay()
+    if mode not in (DisplayMode.CLUSTER, DisplayMode.BOTH):
+        raise ValueError(f"Unknown display mode: {mode}")
 
     server = ClusterServer(host=profile.cluster_host, port=profile.cluster_port)
     from application.cluster_snapshot import ClusterSnapshotBuilder
