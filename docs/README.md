@@ -1,96 +1,52 @@
-# Documentation
+# Documentation index
 
-Reference documentation for `dil-takeover-platform`, a Python steer-by-wire
-research platform.
+New here? Start with the [root README](../README.md): it covers the
+installation, the first run and the reading order. This page only lists what
+exists.
 
-## 1. Purpose and audience
-
-This folder is the reference library for the project. It is written for the
-people who work with the simulator day to day:
-
-- students running and extending experiments,
-- researchers evaluating the platform,
-- reviewers (for example a supervising professor) who want a complete picture
-  without reading the source tree.
-
-The root [`README.md`](../README.md) is the onboarding map. This folder holds
-the detailed reference material, and [`examples/`](../examples/README.md) holds
-copyable sample inputs.
-
-## 2. Recommended reading order
-
-1. [`../README.md`](../README.md) - project overview and quick start.
-2. [`quick_reference.md`](quick_reference.md) - one-page operational cheat sheet.
-3. [`system_tour.md`](system_tour.md) - a guided walk through one control-loop cycle.
-4. [`state_machine.md`](state_machine.md) and [`safety.md`](safety.md) - the
-   behaviour and safety contracts.
-5. [`algorithms.md`](algorithms.md) - parameter-level detail for tuning.
-6. [`extending.md`](extending.md) - how to add new capabilities.
-
-## 3. Documentation map
+## Documents in this folder
 
 | Document | Contents |
 |---|---|
-| [`handbook.md`](handbook.md) | Single-file handbook that stitches the whole documentation set into one readable document. |
-| [`quick_reference.md`](quick_reference.md) | Compact operational reference: install, commands, profiles, artefacts, troubleshooting. |
-| [`system_tour.md`](system_tour.md) | Guided walkthrough of startup and one control-loop cycle. |
-| [`algorithms.md`](algorithms.md) | Full parameter reference for PID extensions, the steering-feel model, and takeover thresholds. |
-| [`state_machine.md`](state_machine.md) | The 7 system states, transition table, re-engage flow, and debugging fields. |
-| [`orchestration_flow.md`](orchestration_flow.md) | The three-pass `SteeringOrchestrator.step()` choreography and the `_finalise_command` pipeline. |
-| [`context_ownership.md`](context_ownership.md) | Field-ownership table for the shared `ControlLoopContext` blackboard. |
-| [`safety.md`](safety.md) | Cross-cutting safety reference: watchdog categories, takeover invariant, fault injection, `validate_profile()`. |
-| [`carmaker_testrun_selection.md`](carmaker_testrun_selection.md) | CarMaker TestRun selection and deferred auto-start (`LoadTestRun`/`StartSim`) profile workflow. |
-| [`kpis.md`](kpis.md) | KPI definitions produced by `tools/analysis/compute_kpis.py`. |
-| [`telemetry_columns.md`](telemetry_columns.md) | Column reference for `telemetry.csv`. |
-| [`extending.md`](extending.md) | Step-by-step guides for new algorithms, hardware backends, and simulator adapters. |
-| [`test_organization.md`](test_organization.md) | Test-suite organization rules and pytest marker usage. |
-| [`style_guide.md`](style_guide.md) | Code and documentation conventions, including documentation layout rules. |
+| [`handbook.md`](handbook.md) | Concepts on a few pages, with a glossary |
+| [`system_tour.md`](system_tour.md) | Startup sequence and one control cycle, step by step |
+| [`quick_reference.md`](quick_reference.md) | Commands, profile fields and common problems for lookup |
+| [`state_machine.md`](state_machine.md) | The seven system states, their transitions and the re-engage flow |
+| [`safety.md`](safety.md) | Watchdog, takeover safety, fault injection and limits |
+| [`algorithms.md`](algorithms.md) | Parameters and formulas of the PID controller, steering feel and takeover detection |
+| [`orchestration_flow.md`](orchestration_flow.md) | Order of the steps inside `SteeringOrchestrator.step()` |
+| [`context_ownership.md`](context_ownership.md) | Which component writes which field of `ControlLoopContext` |
+| [`carmaker_testrun_selection.md`](carmaker_testrun_selection.md) | Load and start a CarMaker TestRun from the profile |
+| [`telemetry_columns.md`](telemetry_columns.md) | Columns of `telemetry.csv` |
+| [`kpis.md`](kpis.md) | Definitions of the key figures in `kpis.json` |
+| [`extending.md`](extending.md) | Guides for new algorithms, wheels, simulators and displays |
+| [`test_organization.md`](test_organization.md) | Structure of the test suite |
+| [`style_guide.md`](style_guide.md) | Code and documentation conventions |
 
-Package-local READMEs stay next to their code and are linked from the handbook:
+## Documents next to the code
 
-- [`../domain/algorithms/README.md`](../domain/algorithms/README.md)
-- [`../domain/orchestration/README.md`](../domain/orchestration/README.md)
-- [`../config/run_profile/README.md`](../config/run_profile/README.md)
-- [`../infrastructure/hardware/README.md`](../infrastructure/hardware/README.md)
-- [`../cluster_ui/README.md`](../cluster_ui/README.md)
-- [`../tools/README.md`](../tools/README.md)
-- [`../tools/dev_scripts/README.md`](../tools/dev_scripts/README.md)
-- [`../studies/README.md`](../studies/README.md)
+| Document | Contents |
+|---|---|
+| [`examples/README.md`](../examples/README.md) | Run profiles to copy |
+| [`studies/README.md`](../studies/README.md) | Profiles and TestRuns of participant studies |
+| [`config/run_profile/README.md`](../config/run_profile/README.md) | All profile fields and their rules |
+| [`infrastructure/hardware/README.md`](../infrastructure/hardware/README.md) | Wheel and pedal setup, driver settings |
+| [`cluster_ui/README.md`](../cluster_ui/README.md) | Instrument cluster on the same PC or a Raspberry Pi |
+| [`domain/algorithms/README.md`](../domain/algorithms/README.md) | Algorithm package |
+| [`domain/orchestration/README.md`](../domain/orchestration/README.md) | Orchestration package |
+| [`tools/README.md`](../tools/README.md) | Analysis, plots and hardware diagnostics |
+| [`tools/plots/README.md`](../tools/plots/README.md) | What each plot shows |
+| [`tools/dev_scripts/README.md`](../tools/dev_scripts/README.md) | One-off test scripts |
+| [`tools/surt_task/README.md`](../tools/surt_task/README.md) | SURT secondary task |
+| [`CONTRIBUTING.md`](../CONTRIBUTING.md) | Workflow for changes |
 
-## 4. Single-file handbook
+## One HTML file
 
-[`handbook.md`](handbook.md) is a self-contained document that combines an
-overview of every area of the project with links into the detailed references.
-It is the recommended artefact when the whole project needs to be reviewed in
-one place after a checkout.
-
-An optional HTML rendering can be produced from the handbook with the standard
-library only (no extra dependencies):
+To read the documents of this folder in one page, run:
 
 ```bash
 python tools/build_docs_handbook.py
 ```
 
-This writes `handbook.html` next to this file, a single self-contained HTML file
-that opens directly in any browser. The committed Markdown handbook stays the
-source of truth; the HTML is a convenience rendering and is git-ignored.
-
-## 5. Example files
-
-Copyable sample inputs live in [`examples/`](../examples/README.md):
-
-- [`examples/profiles/`](../examples/profiles) - run-profile overlays for the
-  mock and physical wheel setups.
-- [`examples/fault_injection/`](../examples/fault_injection) - a hardware-free
-  steering-fault and seat-relay demonstration profile.
-
-## 6. Runtime feature coverage snapshot
-
-The following runtime features are documented as first-class topics:
-
-- **Audio cues** (indicator cadence + fault-warning edge/cooldown):
-  [`safety.md`](safety.md)
-- **CarMaker TestRun selection and deferred auto-start**:
-  [`carmaker_testrun_selection.md`](carmaker_testrun_selection.md)
-- **CLI study metadata flags (`--participant`, `--condition`)**:
-  [`quick_reference.md`](quick_reference.md)
+The script joins the files listed in its `_ORDER` constant into
+`docs/handbook.html`. Git ignores the result; the Markdown files are the source.
