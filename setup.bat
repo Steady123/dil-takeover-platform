@@ -76,6 +76,12 @@ if not exist "pycarmaker\.git" (
     cd /d "%~dp0"
 ) else (
     echo [INFO] pycarmaker already present, updating ...
+    REM The patch below works only once, so restore the original file first.
+    git -C pycarmaker checkout -- pycarmaker/CarMaker.py
+    if errorlevel 1 (
+        echo [ERROR] Restoring pycarmaker\CarMaker.py failed.
+        exit /b 1
+    )
     git -C pycarmaker pull
     if errorlevel 1 (
         echo [ERROR] pycarmaker pull failed.

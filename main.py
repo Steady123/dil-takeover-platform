@@ -43,8 +43,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Failed to build system: {e}", file=sys.stderr)
         return 1
 
-    ControlLoop(components).run()
-    return 0
+    return 0 if ControlLoop(components).run() else 1
 
 
 def _build_parser() -> argparse.ArgumentParser:

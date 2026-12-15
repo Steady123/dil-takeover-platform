@@ -23,10 +23,11 @@ def build_wheel(profile: RunProfile) -> BaseWheel:
         from infrastructure.hardware.sdl2_wheel import SDL2Wheel
 
         return SDL2Wheel()
+    if profile.wheel == WheelBackend.MOCK:
+        from infrastructure.hardware.mock import MockWheel
 
-    from infrastructure.hardware.mock import MockWheel
-
-    return MockWheel(sine_test_mode=False)
+        return MockWheel(sine_test_mode=False)
+    raise ValueError(f"Unknown wheel backend: {profile.wheel}")
 
 
 def build_simulator(profile: RunProfile) -> BaseSimulator:
@@ -44,17 +45,18 @@ def build_simulator(profile: RunProfile) -> BaseSimulator:
             auto_start_delay_s=cfg.auto_start_delay_s,
             verbose=False,
         )
+    if profile.simulator == SimulatorBackend.MOCK:
+        from infrastructure.simulator.carmaker.mock import MockCarMakerParametric
 
-    from infrastructure.simulator.carmaker.mock import MockCarMakerParametric
-
-    cfg = profile.mock_sim
-    return MockCarMakerParametric(
-        maneuver=cfg.maneuver,
-        amplitude_deg=cfg.amplitude_deg,
-        vehicle_speed_kmh=cfg.vehicle_speed_kmh,
-        maneuver_delay_s=cfg.maneuver_delay_s,
-        maneuver_duration_s=cfg.maneuver_duration_s,
-    )
+        cfg = profile.mock_sim
+        return MockCarMakerParametric(
+            maneuver=cfg.maneuver,
+            amplitude_deg=cfg.amplitude_deg,
+            vehicle_speed_kmh=cfg.vehicle_speed_kmh,
+            maneuver_delay_s=cfg.maneuver_delay_s,
+            maneuver_duration_s=cfg.maneuver_duration_s,
+        )
+    raise ValueError(f"Unknown simulator backend: {profile.simulator}")
 
 
 def build_takeover_model(profile: RunProfile) -> BaseTakeoverDetector:

@@ -185,7 +185,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--port",
-        default="COM7",
+        default="COM3",
         help="Serial port of the relay board (default: COM3).",
     )
     parser.add_argument(

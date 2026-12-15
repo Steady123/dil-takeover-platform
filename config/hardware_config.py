@@ -97,7 +97,7 @@ class HardwareConfig:
         BUTTON_MAP["WARN"]:         ButtonAction.EMERGENCY_STOP,    # Button 2
     }
 
-    MAX_SAFE_TORQUE_COMMAND = 32000     # ~90% Fanatec max (32767)
+    MAX_SAFE_TORQUE_COMMAND = 32000     # ~98% of the SDL2 full scale (32767)
 
     DIRTY_DERIVATIVE_TAU = 0.015         # 15 ms time constant
 
