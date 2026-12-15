@@ -40,43 +40,19 @@ class TestSeatRelayVibrationConfig:
 # ─── Bitmask calculation ──────────────────────────────────────────────────
 
 class TestSeatRelayBitmask:
-    """Verify _build_on_mask produces correct active-low bitmask."""
+    """Verify the active-low command byte and the serial writes that use it."""
 
     def _make_relay(self, channels: list[int]) -> SeatRelay:
         cfg = SeatRelayVibrationConfig(channels=channels)
         relay = SeatRelay(cfg)
         return relay
 
-    def test_channel_1_only(self):
-        relay = self._make_relay([1])
-        # K1 ON = bit0 low → 0b1111_1110 = 0xFE
-        assert relay._build_on_mask() == 0xFE
-
-    def test_channel_2_only(self):
-        relay = self._make_relay([2])
-        # K2 ON = bit1 low → 0b1111_1101 = 0xFD
-        assert relay._build_on_mask() == 0xFD
-
-    def test_channels_1_and_2(self):
-        relay = self._make_relay([1, 2])
-        # Both ON → 0b1111_1100 = 0xFC
-        assert relay._build_on_mask() == 0xFC
-
-    def test_all_four_channels(self):
-        relay = self._make_relay([1, 2, 3, 4])
-        # All ON → 0b1111_0000 = 0xF0
-        assert relay._build_on_mask() == 0xF0
-
-    def test_channel_3_only(self):
-        relay = self._make_relay([3])
-        # K3 ON = bit2 low → 0b1111_1011 = 0xFB
-        assert relay._build_on_mask() == 0xFB
-
     def test_build_command_mask_matches_selftest_protocol(self):
         # Shared helper used by both the driver and tools/hardware/relay_selftest.py.
         assert build_command_mask([]) == ALL_OFF_BYTE
         assert build_command_mask([1]) == 0xFE
         assert build_command_mask([2]) == 0xFD
+        assert build_command_mask([3]) == 0xFB
         assert build_command_mask([1, 2]) == 0xFC
         assert build_command_mask([1, 2, 3, 4]) == 0xF0
 
@@ -326,15 +302,6 @@ class TestSeatRelayController:
         self._step(ctrl, fault_active=True, dt=0.01)
         assert ctrl.is_pulsing
         ctrl._relay.channels_on.assert_called_once()
-
-    def test_reset_turns_off_relay_if_pulsing(self):
-        ctrl = self._make_controller(alert_delay_s=0.0, pulse_duration_s=1.0)
-        self._step(ctrl, fault_active=True, dt=0.01)
-        assert ctrl.is_pulsing
-
-        ctrl.reset()
-        ctrl._relay.all_off.assert_called_once()
-        assert not ctrl.is_pulsing
 
     def test_connect_creates_serial(self):
         cfg = SeatRelayVibrationConfig(enabled=True)

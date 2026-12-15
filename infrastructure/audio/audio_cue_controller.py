@@ -3,17 +3,17 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 
 from config.run_profile.audio_cues_config import AudioCuesConfig, AudioCueSignalConfig
-from infrastructure.audio.backends import AudioPlaybackError, PygameMixerBackend, create_backend
-from infrastructure.audio.cues import (
-    DEFAULT_FAULT_WARNING_MP3,
-    DEFAULT_INDICATOR_MP3,
-    AudioCueAsset,
-    build_file_asset,
-)
+from infrastructure.audio.backends import AudioPlaybackError, PygameMixerBackend
 
 logger = logging.getLogger(__name__)
+
+# Bundled MP3 files used when a cue config has no ``file_path``.
+_AUDIO_DIR = Path(__file__).resolve().parent
+DEFAULT_INDICATOR_MP3 = str(_AUDIO_DIR / "indicator_tick.mp3")
+DEFAULT_FAULT_WARNING_MP3 = str(_AUDIO_DIR / "fault_warning.mp3")
 
 
 class AudioCueController:
@@ -24,7 +24,6 @@ class AudioCueController:
         self._config = config
         self._enabled = bool(config.enabled)
         self._backend: PygameMixerBackend | None = None
-        self._assets: dict[str, AudioCueAsset] = {}
         self._time_s = 0.0
         self._prev_indicator_on = False
         self._prev_fault_active = False
@@ -40,11 +39,11 @@ class AudioCueController:
         return self._enabled and self._backend is not None
 
     def connect(self) -> None:
-        """Initialise backend and preload configured cue assets."""
+        """Initialise backend and preload the MP3 file of every enabled cue."""
         if not self._enabled:
             return
         try:
-            backend = create_backend(sample_rate_hz=self._config.sample_rate_hz)
+            backend = PygameMixerBackend(sample_rate_hz=self._config.sample_rate_hz)
         except AudioPlaybackError as exc:
             if self._config.continue_on_init_failure:
                 logger.warning("Audio cues disabled after backend init failure: %s", exc)
@@ -53,9 +52,12 @@ class AudioCueController:
             raise
         self._backend = backend
         try:
-            self._assets = self._build_assets()
-            for key, asset in self._assets.items():
-                backend.preload(key, asset)
+            if self._config.indicator.enabled:
+                backend.preload("indicator", self._config.indicator.file_path or DEFAULT_INDICATOR_MP3)
+            if self._config.fault_warning.enabled:
+                backend.preload(
+                    "fault_warning", self._config.fault_warning.file_path or DEFAULT_FAULT_WARNING_MP3
+                )
         except Exception as exc:  # noqa: BLE001
             backend.shutdown()
             self._backend = None
@@ -118,21 +120,6 @@ class AudioCueController:
             return
         if self._time_s < self._next_allowed_s.get(key, 0.0):
             return
-        asset = self._assets.get(key)
-        if asset is None:
-            return
         volume = max(0.0, min(1.0, self._config.master_volume * signal_cfg.volume))
-        self._backend.play(key, asset, volume, max_duration_s=signal_cfg.max_duration_s)
+        self._backend.play(key, volume, max_duration_s=signal_cfg.max_duration_s)
         self._next_allowed_s[key] = self._time_s + max(0.0, signal_cfg.cooldown_s)
-
-    def _build_assets(self) -> dict[str, AudioCueAsset]:
-        assets: dict[str, AudioCueAsset] = {}
-        if self._config.indicator.enabled:
-            assets["indicator"] = build_file_asset(
-                self._config.indicator.file_path or DEFAULT_INDICATOR_MP3
-            )
-        if self._config.fault_warning.enabled:
-            assets["fault_warning"] = build_file_asset(
-                self._config.fault_warning.file_path or DEFAULT_FAULT_WARNING_MP3
-            )
-        return assets

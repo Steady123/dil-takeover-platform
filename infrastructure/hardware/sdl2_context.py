@@ -14,8 +14,6 @@ class SDL2Context:
 
     def __init__(self, device_index: int, require_haptic: bool = True):
         """Open the SDL2 joystick (and optional haptic) at the given index."""
-        self._device_index = device_index
-        self._require_haptic = require_haptic
         self.joystick = None
         self.haptic = None
 
@@ -47,16 +45,6 @@ class SDL2Context:
             if SDL2Context._init_count == 0:
                 sdl2.SDL_Quit()
             raise
-
-    @property
-    def device_index(self) -> int:
-        """Index of the SDL2 device this context was opened on."""
-        return self._device_index
-
-    @property
-    def require_haptic(self) -> bool:
-        """Whether this context was opened with haptic/FFB support."""
-        return self._require_haptic
 
     def shutdown(self) -> None:
         """Release every SDL2 resource in the correct order."""

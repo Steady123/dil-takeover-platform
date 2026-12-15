@@ -20,11 +20,6 @@ class SteeringProcessor:
 
         self._first_loop: bool = True
 
-    @property
-    def is_first_loop(self) -> bool:
-        """True until a full cycle has been executed."""
-        return self._first_loop
-
     def process(self, raw_axis_value: int, context: ControlLoopContext) -> None:
         """Process a raw axis value and write the results into the context."""
         normalized = self._reader.read_normalized(raw_axis_value)
