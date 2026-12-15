@@ -46,7 +46,7 @@ class CarMakerSimulatorAdapter(BaseSimulator):
             testrun_name: Optional TestRun name to load (e.g., "Maneuvers/MyScenario").
             auto_start: If True and testrun_name is provided, start simulation after readiness.
             auto_start_delay_s: Delay after Python-side readiness before starting simulation.
-            verbose: Enable verbose logging in worker.
+            verbose: Without effect; ``build_simulator()`` still passes it.
         """
         self._stale_timeout_s = stale_timeout_s
         self._auto_start_delay_s = auto_start_delay_s
@@ -79,7 +79,7 @@ class CarMakerSimulatorAdapter(BaseSimulator):
         )
 
         # Start the worker thread.
-        self._worker = CarMakerWorker(self._conn, worker_sleep_s, verbose)
+        self._worker = CarMakerWorker(self._conn, worker_sleep_s)
 
     # =================================================================
     # BaseSimulator API
@@ -95,16 +95,16 @@ class CarMakerSimulatorAdapter(BaseSimulator):
 
         sample_age_s = time.perf_counter() - snapshot.wall_time_s
         is_fresh = sample_age_s <= self._stale_timeout_s
-        context.sim.target_angle_raw = snapshot.target_angle_deg
 
-        self._ang_lowpass_filter.update(snapshot.target_angle_deg, context.dt)
+        # One field per line of READ_CHANNELS.
+        for field, value in snapshot.values.items():
+            setattr(context.sim, field, value)
+
+        self._ang_lowpass_filter.update(context.sim.target_angle_raw, context.dt)
         context.sim.target_angle = self._ang_lowpass_filter.value
 
-        # Raw CarMaker signal (DM.Steer.AngVel) -> debug.
-        context.sim.target_velocity_raw = snapshot.target_velocity_deg_s
-
         # Low-pass on AngVel -> PRIMARY for the PID (low lag, no spikes).
-        self._vel_lowpass_filter.update(snapshot.target_velocity_deg_s, context.dt)
+        self._vel_lowpass_filter.update(context.sim.target_velocity_raw, context.dt)
         context.sim.target_velocity = self._vel_lowpass_filter.value
 
         # Pre-fill effective targets with the current raw values so that any
@@ -114,31 +114,9 @@ class CarMakerSimulatorAdapter(BaseSimulator):
         context.sim.effective_target_angle = context.sim.target_angle
         context.sim.effective_target_velocity = context.sim.target_velocity
 
-        context.sim.vehicle_speed = snapshot.veh_speed_kmh
-        context.sim.distance_from_start_m = snapshot.distance_from_start_m
-        context.sim.vehicle_gas = snapshot.veh_gas
-        context.sim.autopilot_gas = snapshot.dm_gas
-        context.sim.autopilot_brake = snapshot.dm_brake
         context.sim.selector_ctrl = snapshot.selector_ctrl
-        context.sim.indicator_left = snapshot.indicator_left
-        context.sim.indicator_right = snapshot.indicator_right
-        context.sim.speed_limit_m_s = snapshot.speed_limit_m_s
-        context.sim.lane_right_type = snapshot.lane_right_type
-        context.sim.lane_right_width_m = snapshot.lane_right_width_m
-        context.sim.lane_left_type = snapshot.lane_left_type
-        context.sim.lane_left_width_m = snapshot.lane_left_width_m
-        context.sim.heading_error_rad = snapshot.heading_error_rad
-        context.sim.road_lat_slope_rad = snapshot.road_lat_slope_rad
-        context.sim.obj_left_dist_m = snapshot.obj_left_dist_m
-        context.sim.obj_center_dist_m = snapshot.obj_center_dist_m
-        context.sim.obj_right_dist_m = snapshot.obj_right_dist_m
         context.sim.status = snapshot.sim_status
         context.sim.is_active = is_fresh
-        context.sim.vehicle_yaw_rate = snapshot.yaw_rate_deg_s
-        context.sim.vehicle_ay = snapshot.lateral_accel_m_s2
-        context.sim.lateral_deviation_m = snapshot.lateral_deviation_m
-        context.sim.steering_torque_nm = snapshot.steering_torque_nm
-        context.sim.vehicle_ax = snapshot.longitudinal_accel_m_s2
         # Forward the worker-internal read counter so the watchdog's A2
         # (STALE_SIMULATOR) check can detect missing TCP samples. The worker
         # only increments ``snapshot.seq`` when a fresh CarMaker frame was
@@ -213,7 +191,7 @@ class CarMakerSimulatorAdapter(BaseSimulator):
         diag = self._worker.get_diagnostics()
         diag.update({
             "sim_status": snapshot.sim_status,
-            "veh_gas": snapshot.veh_gas,
+            "veh_gas": snapshot.values["vehicle_gas"],
             "selector_ctrl": snapshot.selector_ctrl,
             "dva_steer_active": self._worker.dva_steer_active,
             "dva_gas_active": self._worker.dva_gas_active,

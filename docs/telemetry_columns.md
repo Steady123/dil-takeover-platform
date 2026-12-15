@@ -71,7 +71,8 @@ are `0` or `1`.
 
 ### Simulator signals
 
-The CarMaker quantity names are defined in `config/carmaker_config.py`.
+The CarMaker quantities are listed in
+`infrastructure/simulator/carmaker/carmaker_channels.py`.
 CarMaker delivers rad, rad/s and m/s; the adapter converts to the units below.
 
 | Column | Type | Unit | CarMaker quantity | Description |

@@ -134,4 +134,4 @@ problem. For the study TestRuns see the list of required files in
 | `infrastructure/simulator/carmaker/carmaker_connection.py` | Connect, load and start the TestRun |
 | `application/control_loop.py` | Startup order (`ControlLoop.run`) |
 | `config/run_profile/carmaker_adapter_config.py` | Profile fields |
-| `config/carmaker_config.py` | Host, port and CarMaker quantities |
+| `config/carmaker_config.py` | Host and port |

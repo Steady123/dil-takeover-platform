@@ -11,6 +11,12 @@ import time
 from pycarmaker.pycarmaker import CarMaker, Quantity
 
 from config import CarMakerConfig
+from infrastructure.simulator.carmaker.carmaker_channels import (
+    READ_CHANNELS,
+    WRITE_CHANNELS,
+    ReadChannel,
+    WriteChannel,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -60,77 +66,38 @@ class CarMakerConnection:
         # Read Quantities (CarMaker -> Python)
         # =============================================================
         self.q_sim_time = Quantity(CarMakerConfig.READ_SIM_TIME, Quantity.FLOAT)
-        self.q_target_steer_angle = Quantity(CarMakerConfig.READ_STEER_ANGLE, Quantity.FLOAT)
-        self.q_target_steer_vel = Quantity(CarMakerConfig.READ_STEER_VEL, Quantity.FLOAT)
-        self.q_veh_speed = Quantity(CarMakerConfig.READ_VEHICLE_SPEED, Quantity.FLOAT)
-        self.q_distance = Quantity(CarMakerConfig.READ_DISTANCE, Quantity.FLOAT)
         self.q_sim_status = Quantity(CarMakerConfig.READ_SIM_STATUS, Quantity.INT, True)
-        self.q_vehicle_gas = Quantity(CarMakerConfig.READ_VC_GAS, Quantity.FLOAT)
-        self.q_dm_gas = Quantity(CarMakerConfig.READ_DM_GAS, Quantity.FLOAT)
-        self.q_dm_brake = Quantity(CarMakerConfig.READ_DM_BRAKE, Quantity.FLOAT)
-        self.q_selector_ctrl = Quantity(CarMakerConfig.READ_SELECTOR_CTRL, Quantity.INT)
-        self.q_yaw_rate = Quantity(CarMakerConfig.READ_YAW_RATE, Quantity.FLOAT)
-        self.q_lateral_accel = Quantity(CarMakerConfig.READ_LATERAL_ACCEL, Quantity.FLOAT)
-        # Phase 4A additions: longitudinal accel (Car.ax), lateral deviation
-        # (Car.Road.Path.DevDist, +left), and steering torque (VC.Steer.Trq)
-        # are subscribed here and logged to telemetry.csv.
-        self.q_longitudinal_accel = Quantity(CarMakerConfig.READ_LONGITUDINAL_ACCEL, Quantity.FLOAT)
-        self.q_lateral_deviation = Quantity(CarMakerConfig.READ_LATERAL_DEVIATION, Quantity.FLOAT)
-        self.q_steering_torque = Quantity(CarMakerConfig.READ_STEERING_TORQUE, Quantity.FLOAT)
-        self.q_indicator_left = Quantity(CarMakerConfig.READ_INDICATOR_LEFT, Quantity.INT)
-        self.q_indicator_right = Quantity(CarMakerConfig.READ_INDICATOR_RIGHT, Quantity.INT)
-        self.q_speed_limit = Quantity(CarMakerConfig.READ_SPEED_LIMIT, Quantity.FLOAT)
-        self.q_lane_right_type = Quantity(CarMakerConfig.READ_LANE_RIGHT_TYPE, Quantity.INT)
-        self.q_lane_right_width = Quantity(CarMakerConfig.READ_LANE_RIGHT_WIDTH, Quantity.FLOAT)
-        self.q_lane_left_type = Quantity(CarMakerConfig.READ_LANE_LEFT_TYPE, Quantity.INT)
-        self.q_lane_left_width = Quantity(CarMakerConfig.READ_LANE_LEFT_WIDTH, Quantity.FLOAT)
-        self.q_heading_error = Quantity(CarMakerConfig.READ_HEADING_ERROR, Quantity.FLOAT)
-        self.q_lateral_slope = Quantity(CarMakerConfig.READ_LATERAL_SLOPE, Quantity.FLOAT)
-        self.q_obj_left_dist = Quantity(CarMakerConfig.READ_OBJ_LEFT_DIST, Quantity.FLOAT)
-        self.q_obj_center_dist = Quantity(CarMakerConfig.READ_OBJ_CENTER_DIST, Quantity.FLOAT)
-        self.q_obj_right_dist = Quantity(CarMakerConfig.READ_OBJ_RIGHT_DIST, Quantity.FLOAT)
-
-        self.cm.subscribe(self.q_sim_time)
-        self.cm.subscribe(self.q_target_steer_angle)
-        self.cm.subscribe(self.q_target_steer_vel)
-        self.cm.subscribe(self.q_veh_speed)
-        self.cm.subscribe(self.q_distance)
-        self.cm.subscribe(self.q_sim_status)
-        self.cm.subscribe(self.q_vehicle_gas)
-        self.cm.subscribe(self.q_dm_gas)
-        self.cm.subscribe(self.q_dm_brake)
-        self.cm.subscribe(self.q_selector_ctrl)
-        self.cm.subscribe(self.q_yaw_rate)
-        self.cm.subscribe(self.q_lateral_accel)
-        self.cm.subscribe(self.q_longitudinal_accel)
-        self.cm.subscribe(self.q_lateral_deviation)
-        self.cm.subscribe(self.q_steering_torque)
-        self.cm.subscribe(self.q_indicator_left)
-        self.cm.subscribe(self.q_indicator_right)
-        self.cm.subscribe(self.q_speed_limit)
-        self.cm.subscribe(self.q_lane_right_type)
-        self.cm.subscribe(self.q_lane_right_width)
-        self.cm.subscribe(self.q_lane_left_type)
-        self.cm.subscribe(self.q_lane_left_width)
-        self.cm.subscribe(self.q_heading_error)
-        self.cm.subscribe(self.q_lateral_slope)
-        self.cm.subscribe(self.q_obj_left_dist)
-        self.cm.subscribe(self.q_obj_center_dist)
-        self.cm.subscribe(self.q_obj_right_dist)
+        self.q_selector_ctrl = Quantity(CarMakerConfig.DVA_SELECTOR_CTRL, Quantity.INT)
+        self.read_quantities = {
+            channel.field: self._quantity(channel) for channel in READ_CHANNELS
+        }
+        for quantity in (
+            self.q_sim_time, self.q_sim_status, self.q_selector_ctrl, *self.read_quantities.values(),
+        ):
+            self.cm.subscribe(quantity)
 
         # =============================================================
         # Write Quantities (Python -> CarMaker)
         # =============================================================
-        self.q_steer_cmd = Quantity(CarMakerConfig.DVA_STEERING_ANGLE, Quantity.FLOAT)
-        self.q_gas_cmd = Quantity(CarMakerConfig.DVA_GAS_PEDAL, Quantity.FLOAT)
-        self.q_brake_cmd = Quantity(CarMakerConfig.DVA_BRAKE_PEDAL, Quantity.FLOAT)
-        self.q_selector_cmd = Quantity(CarMakerConfig.DVA_SELECTOR_CTRL, Quantity.INT)
+        # Never reuse a read object here, although DM.Steer.Ang, VC.Gas and
+        # VC.SelectorCtrl are read as well. The separation is deliberate: with a
+        # shared object, the value read after DVA_release() was suspected to stay
+        # at the written value. tools/dev_scripts/dva_read_write_test.py (tag
+        # v1.0.0) compares both variants for DM.Steer.Ang; its result is not recorded.
+        self.write_quantities = {
+            channel.command: self._quantity(channel) for channel in WRITE_CHANNELS
+        }
 
         # =============================================================
         # Blocking wait for the simulation to start
         # =============================================================
         self.initial_status = self._wait_for_sim_start()
         self._warmup(warmup_reads)
+
+    @staticmethod
+    def _quantity(channel: ReadChannel | WriteChannel) -> Quantity:
+        """Return a new pycarmaker quantity for one line of a channel table."""
+        return Quantity(channel.name, Quantity.INT if channel.kind is int else Quantity.FLOAT)
 
     def _wait_for_sim_start(self, max_attempts: int = 50) -> int:
         """Block until CarMaker delivers a valid SimStatus."""
@@ -303,14 +270,8 @@ class CarMakerConnection:
             )
 
     @classmethod
-    def clear_conversion_warning_counts(cls) -> None:
-        """Reset conversion fallback warning throttle state."""
-        with cls._conversion_warning_lock:
-            cls._conversion_warning_counts.clear()
-
-    @classmethod
-    def safe_float(cls, data, default=0.0) -> float | None:
-        """Safe conversion. Catches CarMaker Tcl error strings.
+    def safe_float(cls, data, default=0.0, log_invalid: bool = True) -> float | None:
+        """Safe conversion. Catches CarMaker Tcl error strings, and logs them if ``log_invalid`` is set.
 
         Returns:
             The converted ``float`` value, or ``default`` when conversion
@@ -322,12 +283,13 @@ class CarMakerConnection:
         try:
             return float(data)
         except (ValueError, TypeError) as exc:
-            cls._log_conversion_fallback("float", data, default, exc)
+            if log_invalid:
+                cls._log_conversion_fallback("float", data, default, exc)
             return default
 
     @classmethod
-    def safe_int(cls, data, default=-1) -> int | None:
-        """Safe conversion. Catches CarMaker Tcl error strings.
+    def safe_int(cls, data, default=-1, log_invalid: bool = True) -> int | None:
+        """Safe conversion. Catches CarMaker Tcl error strings, and logs them if ``log_invalid`` is set.
 
         Returns:
             The converted ``int`` value, or ``default`` when conversion
@@ -339,5 +301,6 @@ class CarMakerConnection:
         try:
             return int(data)
         except (ValueError, TypeError) as exc:
-            cls._log_conversion_fallback("int", data, default, exc)
+            if log_invalid:
+                cls._log_conversion_fallback("int", data, default, exc)
             return default

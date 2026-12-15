@@ -9,6 +9,7 @@ import math
 import sys
 import threading
 import time
+from dataclasses import fields
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -26,6 +27,7 @@ with pytest.MonkeyPatch().context() as _mp:
         carmaker_simulator_adapter,
         carmaker_worker,
     )
+    from infrastructure.simulator.carmaker.carmaker_channels import READ_CHANNELS, WRITE_CHANNELS
 
 STEER, GAS, BRAKE, SELECTOR = "DM.Steer.Ang", "VC.Gas", "VC.Brake", "VC.SelectorCtrl"
 OBJ = "Sensor.ObjByLane.Vhcl.VehSensor_1.Lanes{}.0.ObjF.0.sMax"
@@ -196,6 +198,44 @@ WRITE_STEER = ("write", STEER, pytest.approx(math.pi))
 WRITE_GAS = ("write", GAS, 0.5)
 WRITE_BRAKE = ("write", BRAKE, 0.25)
 WRITE_SELECTOR = ("write", SELECTOR, 1)
+
+
+class TestTables:
+    """READ_CHANNELS and WRITE_CHANNELS fit to the code around them."""
+
+    def test_every_read_channel_fills_its_own_context_field(self):
+        # setattr() would silently create a misspelled field.
+        channel_fields = [channel.field for channel in READ_CHANNELS]
+        assert set(channel_fields) <= {field.name for field in fields(SimulatorState)}
+        assert len(channel_fields) == len(set(channel_fields))
+
+    def test_every_read_channel_is_listed_in_read_quantities(self):
+        # The list above is the second, independent statement of name, unit factor and default.
+        explicit = {"status", "selector_ctrl"}
+        assert {channel.field for channel in READ_CHANNELS} == {row[2] for row in READ_QUANTITIES} - explicit
+
+    def test_default_does_not_depend_on_the_factor(self):
+        # The factor is applied to the default as well, but only after a read.
+        assert all(channel.factor == 1.0 or not channel.default for channel in READ_CHANNELS)
+
+    def test_read_channels_leave_the_other_fields_of_the_adapter_alone(self):
+        set_by_adapter = {
+            "target_angle", "target_velocity", "effective_target_angle", "effective_target_velocity",
+            "selector_ctrl", "status", "is_active", "update_seq", "sample_age_s",
+            "cmd_queue_age_s", "snapshot_age_at_cmd_s",
+        }
+        assert {channel.field for channel in READ_CHANNELS}.isdisjoint(set_by_adapter)
+
+    def test_every_write_channel_gets_a_value_from_the_adapter(self, rig):
+        # A channel without a value would never be written, without any message.
+        rig.adapter.apply_command(ControlCommand(**ALL_CHANNELS))
+        values = rig.worker._pending_command.values
+        assert list(values) == [channel.command for channel in WRITE_CHANNELS]
+        assert None not in values.values()
+
+    def test_read_and_write_do_not_share_a_quantity_object(self, rig):
+        written = {id(quantity) for quantity in rig.adapter._conn.write_quantities.values()}
+        assert written.isdisjoint(id(quantity) for quantity in rig.cm.quantities)
 
 
 class TestReadPath:
@@ -371,7 +411,8 @@ class TestWritePath:
         rig.run({"DM.Brake": 0.0})
         rig.adapter.apply_command(ControlCommand(sim_accel_override=0.6))
         rig.run({})
-        assert [call for call in rig.cm.calls if call[0] == "write"] == [("write", GAS, 0.0), ("write", GAS, 0.6)]
+        writes = [call for call in rig.cm.calls if call[0] == "write"]
+        assert writes == [("write", GAS, 0.0), ("write", GAS, 0.6)]
 
 
 def test_debug_info(rig):

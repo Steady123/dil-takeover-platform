@@ -45,7 +45,7 @@ def test_invalid_carmaker_conversion_fallbacks_are_logged(caplog: pytest.LogCapt
         mp.setitem(sys.modules, "pycarmaker.pycarmaker", pycarmaker_stub)
         module = import_module("infrastructure.simulator.carmaker.carmaker_connection")
 
-    module.CarMakerConnection.clear_conversion_warning_counts()
+    module.CarMakerConnection._conversion_warning_counts.clear()
     with caplog.at_level(logging.WARNING):
         assert module.CarMakerConnection.safe_float("TclError", default=1.25) == 1.25
         assert module.CarMakerConnection.safe_int("TclError", default=-3) == -3
@@ -66,7 +66,7 @@ def test_invalid_carmaker_conversion_fallback_logs_are_throttled(caplog: pytest.
         mp.setitem(sys.modules, "pycarmaker", pycarmaker_stub)
         mp.setitem(sys.modules, "pycarmaker.pycarmaker", pycarmaker_stub)
         module = import_module("infrastructure.simulator.carmaker.carmaker_connection")
-        module.CarMakerConnection.clear_conversion_warning_counts()
+        module.CarMakerConnection._conversion_warning_counts.clear()
 
         with caplog.at_level(logging.WARNING):
             for _ in range(101):
@@ -145,13 +145,11 @@ def test_objbylane_optional_conversion_swallows_invalid_values_without_warning(
         mp.setitem(sys.modules, "pycarmaker.pycarmaker", pycarmaker_stub)
         module = import_module("infrastructure.simulator.carmaker.carmaker_worker")
 
-    worker = module.CarMakerWorker.__new__(module.CarMakerWorker)
+    channels = [channel for channel in module.READ_CHANNELS if channel.field.startswith("obj_")]
+    assert len(channels) == 3
     with caplog.at_level(logging.WARNING):
-        assert worker._safe_optional_obj_distance("TclError") is None
-        assert worker._safe_optional_obj_distance("bad-value") is None
+        for channel in channels:
+            assert module.CarMakerWorker._parse(channel, "TclError") is None
+            assert module.CarMakerWorker._parse(channel, "bad-value") is None
 
-    messages = [
-        record.message for record in caplog.records
-        if record.name == "infrastructure.simulator.carmaker.carmaker_worker"
-    ]
-    assert messages == []
+    assert caplog.records == []

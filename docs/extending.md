@@ -380,7 +380,33 @@ Use `update()` on the dictionaries, because several components write to them. A 
 3. Raise `TELEMETRY_SCHEMA_VERSION` in `infrastructure/telemetry/run_schema.py`.
 4. Describe it in [`telemetry_columns.md`](telemetry_columns.md) and add a test (example: `tests/infrastructure/test_latency_metrics.py`).
 
-**New CarMaker signal.** The value passes through four files before it reaches the context. Use `speed_limit_m_s` as a template: quantity name in `config/carmaker_config.py`; then, in `infrastructure/simulator/carmaker/`, `Quantity` and `subscribe()` in `carmaker_connection.py`, snapshot field and unit conversion in `carmaker_worker.py`, and the copy in `carmaker_simulator_adapter.py`.
+### Add a CarMaker signal
+
+Every CarMaker quantity is one line in `infrastructure/simulator/carmaker/carmaker_channels.py`. Connection, worker thread and adapter loop over this table, so they need no change for a value that is only read.
+
+**Read a quantity and log it** (example: the brake that the car uses, `VC.Brake`):
+
+1. Add the field to `SimulatorState` in `core/context.py`: `vehicle_brake: float = 0.0`.
+2. Add the line to `READ_CHANNELS`: `ReadChannel("vehicle_brake", "VC.Brake")`. Give `factor` if CarMaker uses another unit, `int` as the third argument for whole numbers, and `default=None` if the value can be missing. Use the same default as in step 1.
+3. Add the telemetry column as described above: column name, row entry, schema version and description.
+4. Add the quantity to `READ_QUANTITIES` in `tests/infrastructure/test_carmaker_channels.py`. The test states name, unit factor and default a second time; it fails while the line is missing.
+
+A quantity that needs a rule of its own, for example "keep the last valid value", does not fit into the table. Follow `VC.SelectorCtrl` in `carmaker_connection.py`, `carmaker_worker.py` and `carmaker_simulator_adapter.py`.
+
+**Overwrite a quantity** through DVA. Use `sim_selector_cmd` as a template:
+
+| # | Step | If you skip it |
+|---|---|---|
+| 1 | Add a field to `ControlCommand` in `core/results.py`, with the default `None`. `None` means that CarMaker keeps control of the quantity. | - |
+| 2 | Set the field in the domain code in every cycle in which the platform controls the quantity. | Nothing is written |
+| 3 | Check `TorqueBlender.blend()` in `domain/orchestration/torque_blender.py`. It returns a new `ControlCommand` in every cycle; if it lists the fields one by one, add yours. | **Silent:** the value is lost |
+| 4 | Add the line to `WRITE_CHANNELS`, with the conversion to the unit and the permitted range of CarMaker. | Step 5 has no effect |
+| 5 | Pass the value on in `apply_command()` in `carmaker_simulator_adapter.py`, and add it to `send_command()` in `carmaker_worker.py`. | `TestTables` fails |
+| 6 | Add the field to `ALL_CHANNELS` and the expected DVA call to `TestWritePath` in `tests/infrastructure/test_carmaker_channels.py`. | `TestTables` fails |
+| 7 | Log the command as a telemetry column. | Nobody can check the written value after a run |
+
+- `DVA_release()` releases **all** channels. When one value becomes `None`, the worker releases everything and writes the remaining channels again. A value that changes between a number and `None` in every cycle disturbs the steering as well.
+- A new signal appears only in a run with CarMaker. The mock simulator does not use these tables.
 
 ## 12. Logging and observability changes
 

@@ -48,7 +48,7 @@ installation are in Python files:
 | File | Contents |
 |---|---|
 | `config/hardware_config.py` | Named hardware setups, axes, button mapping (`ACTION_MAP`), wheel range, torque limit |
-| `config/carmaker_config.py` | CarMaker host and port, names of the exchanged quantities, filters |
+| `config/carmaker_config.py` | CarMaker host and port, filters |
 | `config/system_config.py` | Loop rate |
 
 **A profile from a run directory cannot be loaded again.** The `profile.json`

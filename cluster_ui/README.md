@@ -198,7 +198,7 @@ CarMaker; with the mock simulator some of them use the fallback.
 | `lane_offset_m` | float, m | Always 0 | no |
 
 The distances come from `Sensor.ObjByLane.Vhcl.VehSensor_1` in CarMaker. All
-channel names are in `config/carmaker_config.py`.
+channel names are in `infrastructure/simulator/carmaker/carmaker_channels.py`.
 
 ### System state
 
