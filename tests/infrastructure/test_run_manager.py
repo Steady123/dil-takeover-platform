@@ -122,6 +122,7 @@ def test_run_metadata_records_schema_versions_and_flush_policy(manager: RunManag
     assert data["flush_policy"] == RUN_METADATA_FLUSH_POLICY
     assert data["files"] == {
         "profile": "profile.json",
+        "run_profile": "run_profile.json",
         "telemetry": "telemetry.csv",
         "events": "events.csv",
     }

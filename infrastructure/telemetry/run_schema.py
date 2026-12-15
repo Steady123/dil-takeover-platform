@@ -38,7 +38,11 @@ def build_run_metadata(
     participant_id: str = "",
     condition: str = "",
 ) -> dict[str, object]:
-    """Return the versioned run metadata manifest for ``profile``."""
+    """Return the versioned run metadata manifest for ``profile``.
+
+    ``files`` lists the intended files. The manifest is written first, so it also
+    names ``run_profile.json`` if saving that file fails afterwards.
+    """
     metadata: dict[str, object] = {
         "run_metadata_schema_version": RUN_METADATA_SCHEMA_VERSION,
         "telemetry_schema_version": TELEMETRY_SCHEMA_VERSION,
@@ -50,6 +54,7 @@ def build_run_metadata(
         "flush_policy": RUN_METADATA_FLUSH_POLICY,
         "files": {
             "profile": PROFILE_FILE,
+            "run_profile": RUN_PROFILE_FILE,
             "telemetry": TELEMETRY_FILE,
             "events": EVENTS_FILE,
         },
