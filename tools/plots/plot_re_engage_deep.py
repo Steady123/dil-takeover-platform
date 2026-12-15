@@ -6,7 +6,6 @@ and episode durations.
 """
 from __future__ import annotations
 
-import argparse
 import sys
 from pathlib import Path
 
@@ -16,16 +15,15 @@ from matplotlib.patches import Patch
 
 sys.path.append(str(Path(__file__).resolve().parents[2]))
 
-from tools._run_paths import TelemetryNotFoundError, resolve_telemetry_csv  # noqa: E402
 from tools.plots._common import (
     apply_standard_figure_layout,
-    interactive_show,
+    empty_axes,
+    run_plotter,
 )
 from tools.plots._loader import (
     COL,
     ColumnSpec,
     TelemetrySchema,
-    load_telemetry,
 )
 
 # Resolution of the normalised time axis (sample count for resampled
@@ -44,67 +42,12 @@ _IN_PROGRESS_COLOR = '#E69F00'
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = _parse_args(list(argv) if argv is not None else sys.argv[1:])
-
-    if args.out is not None:
-        plt.switch_backend("Agg")
-
-    try:
-        filepath = resolve_telemetry_csv(args.path)
-    except TelemetryNotFoundError as exc:
-        print(str(exc), file=sys.stderr)
-        return 1
-
-    data = _read_csv(filepath)
-    if data is None:
-        return 1
-
-    if not data["times"]:
-        print(
-            "plot_re_engage_deep: no active frames in telemetry CSV "
-            "(file is empty or only INIT/IDLE rows remain after filtering); "
-            "nothing to plot.",
-            file=sys.stderr,
-        )
-        return 0
-
-    episodes = _segment_episodes(data)
-    if not episodes:
-        print(
-            "plot_re_engage_deep: no re-engage episodes detected in this run.",
-            file=sys.stderr,
-        )
-        return 0
-
-    fig = build_figure(data, episodes)
-
-    if args.out is not None:
-        args.out.parent.mkdir(parents=True, exist_ok=True)
-        fig.savefig(args.out, dpi=120)
-        plt.close(fig)
-        print(f"plot_re_engage_deep: wrote {args.out}")
-    else:
-        interactive_show(fig)
-    return 0
-
-
-def _parse_args(argv: list[str]) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        description=(
-            "Overlay every re-engage episode in one telemetry run on a "
-            "normalised time axis. With no PATH argument the most recently "
-            "modified runs/*/telemetry.csv is used."
-        ),
+    return run_plotter(
+        argv,
+        schema=_SCHEMA,
+        build_figure=build_figure,
+        description="Overlay every re-engage episode in one telemetry run on a normalised time axis.",
     )
-    parser.add_argument(
-        "path", nargs="?", default=None,
-        help="Run directory (containing telemetry.csv) or CSV file path.",
-    )
-    parser.add_argument(
-        "--out", type=Path, default=None,
-        help="Save the figure as PNG instead of opening an interactive window.",
-    )
-    return parser.parse_args(argv)
 
 
 # =================================================================
@@ -161,8 +104,16 @@ def _segment_episodes(data: dict) -> list[dict]:
 # Figure builder
 # =================================================================
 
-def build_figure(data: dict, episodes: list[dict]) -> plt.Figure:
-    """Render the overlay dashboard and return the figure."""
+def build_figure(data: dict) -> plt.Figure | None:
+    """Render the overlay dashboard, or return ``None`` without any re-engage episode."""
+    episodes = _segment_episodes(data)
+    if not episodes:
+        print(
+            "plot_re_engage_deep: no re-engage episodes detected in this run.",
+            file=sys.stderr,
+        )
+        return None
+
     fig, axes = plt.subplots(2, 2, figsize=(15, 10))
     if fig.canvas.manager is not None:
         fig.canvas.manager.set_window_title(
@@ -212,7 +163,7 @@ def _panel_progress_overlay(ax, data: dict, episodes: list[dict]) -> None:
 def _panel_alpha_overlay(ax, data: dict, episodes: list[dict]) -> None:
     ax.set_title("blend_alpha (normalised time)", fontweight='bold')
     if not data["_has_blend_alpha"]:
-        _empty_axes(ax, "blend_alpha column not present in telemetry")
+        empty_axes(ax, "blend_alpha column not present in telemetry")
         return
     _plot_overlay(ax, data["blend_alpha"], episodes)
     ax.set_xlabel("normalised episode time (0..1)")
@@ -243,7 +194,7 @@ def _panel_rejections(ax, episodes: list[dict], has_rejection_col: bool) -> None
     ax.set_title("Rejection reasons (per episode)", fontweight='bold')
 
     if not has_rejection_col:
-        _empty_axes(ax, "re_engage_rejection column not present in telemetry")
+        empty_axes(ax, "re_engage_rejection column not present in telemetry")
         return
 
     counts: dict[str, int] = {}
@@ -254,7 +205,7 @@ def _panel_rejections(ax, episodes: list[dict], has_rejection_col: bool) -> None
         counts[reason] = counts.get(reason, 0) + 1
 
     if not counts:
-        _empty_axes(ax, "no rejected episodes")
+        empty_axes(ax, "no rejected episodes")
         return
 
     reasons = sorted(counts.keys())
@@ -272,7 +223,7 @@ def _panel_durations(ax, episodes: list[dict]) -> None:
     successes = [ep["duration_s"] for ep in episodes if ep["success"]]
     failures = [ep["duration_s"] for ep in episodes if not ep["success"]]
     if not successes and not failures:
-        _empty_axes(ax, "no episodes")
+        empty_axes(ax, "no episodes")
         return
 
     all_durations = successes + failures
@@ -307,18 +258,6 @@ _SCHEMA = TelemetrySchema(
         ColumnSpec("event_re_engage_start", (COL.EVENT_RE_ENGAGE_START,), kind="int"),
     ),
 )
-
-
-def _read_csv(filepath: str) -> dict | None:
-    """Load the telemetry columns the overlay panels need."""
-    return load_telemetry(filepath, _SCHEMA)
-
-
-def _empty_axes(ax, message: str) -> None:
-    ax.text(0.5, 0.5, message, ha='center', va='center',
-            transform=ax.transAxes, color='#888', fontsize=11, style='italic')
-    ax.set_xticks([])
-    ax.set_yticks([])
 
 
 if __name__ == "__main__":  # pragma: no cover - CLI entry point

@@ -6,7 +6,6 @@ and the force/angle Lissajous view.
 """
 from __future__ import annotations
 
-import argparse
 import sys
 from pathlib import Path
 
@@ -18,7 +17,6 @@ sys.path.append(str(Path(__file__).resolve().parents[2]))
 
 
 from config.hardware_config import HardwareConfig
-from tools._run_paths import TelemetryNotFoundError, resolve_telemetry_csv  # noqa: E402
 from tools.plots._common import (  # noqa: E402
     FAULT_ACTIVE_COLOR,
     FAULT_ACTIVE_LABEL,
@@ -29,14 +27,14 @@ from tools.plots._common import (  # noqa: E402
     apply_state_background,
     compute_fault_active_blocks,
     compute_state_blocks,
-    interactive_show,
+    empty_axes,
+    run_plotter,
 )
 from tools.plots._loader import (  # noqa: E402
     COL,
     LEGACY_FFB_CONSTANT_FORCE,
     ColumnSpec,
     TelemetrySchema,
-    load_telemetry,
 )
 
 # ``ffb_constant_force`` is logged in hardware counts (SDL2 nominal range
@@ -52,59 +50,12 @@ _SCATTER_MAX_POINTS = 4000
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = _parse_args(list(argv) if argv is not None else sys.argv[1:])
-
-    if args.out is not None:
-        plt.switch_backend("Agg")
-
-    try:
-        filepath = resolve_telemetry_csv(args.path)
-    except TelemetryNotFoundError as exc:
-        print(str(exc), file=sys.stderr)
-        return 1
-
-    data = _read_csv(filepath)
-    if data is None:
-        return 1
-
-    if not data["times"]:
-        print(
-            "plot_ffb_analysis: no active frames in telemetry CSV "
-            "(file is empty or only INIT/IDLE rows remain after filtering); "
-            "nothing to plot.",
-            file=sys.stderr,
-        )
-        return 0
-
-    fig = build_figure(data)
-
-    if args.out is not None:
-        args.out.parent.mkdir(parents=True, exist_ok=True)
-        fig.savefig(args.out, dpi=120)
-        plt.close(fig)
-        print(f"plot_ffb_analysis: wrote {args.out}")
-    else:
-        interactive_show(fig)
-    return 0
-
-
-def _parse_args(argv: list[str]) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        description=(
-            "Plot the force-feedback pipeline breakdown for one telemetry "
-            "run. With no PATH argument the most recently modified "
-            "runs/*/telemetry.csv is used."
-        ),
+    return run_plotter(
+        argv,
+        schema=_SCHEMA,
+        build_figure=build_figure,
+        description="Plot the force-feedback pipeline breakdown for one telemetry run.",
     )
-    parser.add_argument(
-        "path", nargs="?", default=None,
-        help="Run directory (containing telemetry.csv) or CSV file path.",
-    )
-    parser.add_argument(
-        "--out", type=Path, default=None,
-        help="Save the figure as PNG instead of opening an interactive window.",
-    )
-    return parser.parse_args(argv)
 
 
 # =================================================================
@@ -208,7 +159,7 @@ def _panel_envelope(ax, data: dict) -> None:
 
 def _panel_queue(ax, data: dict, has_ffbq: bool) -> None:
     if not has_ffbq:
-        _empty_axes(ax, "ffbq_updates column not present in telemetry")
+        empty_axes(ax, "ffbq_updates column not present in telemetry")
         return
     t = data["times"]
     updates = data["ffbq_updates"]
@@ -249,7 +200,7 @@ def _panel_lissajous(ax, data: dict) -> None:
     force = data["constant_force"]
     states = data["states"]
     if not angle or not force:
-        _empty_axes(ax, "no data")
+        empty_axes(ax, "no data")
         return
 
     if len(angle) > _SCATTER_MAX_POINTS:
@@ -313,18 +264,6 @@ _SCHEMA = TelemetrySchema(
         ColumnSpec("ffbq_updates", (COL.FFBQ_UPDATES,), kind="int"),
     ),
 )
-
-
-def _read_csv(filepath: str) -> dict | None:
-    """Load every column needed by the FFB-analysis panels."""
-    return load_telemetry(filepath, _SCHEMA)
-
-
-def _empty_axes(ax, message: str) -> None:
-    ax.text(0.5, 0.5, message, ha='center', va='center',
-            transform=ax.transAxes, color='#888', fontsize=11, style='italic')
-    ax.set_xticks([])
-    ax.set_yticks([])
 
 
 if __name__ == "__main__":  # pragma: no cover - CLI entry point

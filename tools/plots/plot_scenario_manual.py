@@ -6,7 +6,6 @@ speed while the driver is in control.
 """
 from __future__ import annotations
 
-import argparse
 import math
 import sys
 from pathlib import Path
@@ -17,21 +16,20 @@ from matplotlib.patches import Patch
 sys.path.append(str(Path(__file__).resolve().parents[2]))
 
 from core.enums import SystemState  # noqa: E402
-from tools._run_paths import TelemetryNotFoundError, resolve_telemetry_csv  # noqa: E402
 from tools.plots._common import (  # noqa: E402
     STATE_COLORS,
     apply_standard_figure_layout,
     apply_state_background,
     compute_state_blocks,
-    interactive_show,
+    empty_axes,
     plot_hist_with_stats,
+    run_plotter,
 )
 from tools.plots._loader import (  # noqa: E402
     COL,
     NAN,
     ColumnSpec,
     TelemetrySchema,
-    load_telemetry,
 )
 
 # State subset this plotter scopes to. Module-level so tests and the
@@ -59,60 +57,15 @@ _GEAR_LABELS = {
 # =================================================================
 
 def main(argv: list[str] | None = None) -> int:
-    args = _parse_args(list(argv) if argv is not None else sys.argv[1:])
-
-    if args.out is not None:
-        plt.switch_backend("Agg")
-
-    try:
-        filepath = resolve_telemetry_csv(args.path)
-    except TelemetryNotFoundError as exc:
-        print(str(exc), file=sys.stderr)
-        return 1
-
-    data = _read_csv(filepath)
-    if data is None:
-        return 1
-
-    if not data["times"]:
-        print(
-            "plot_scenario_manual: no MANUAL_DRIVING / DRIVER_OVERRIDE frames "
-            "in telemetry CSV (autonomy was never disengaged); "
-            "nothing to plot.",
-            file=sys.stderr,
-        )
-        return 0
-
-    fig = build_figure(data)
-
-    if args.out is not None:
-        args.out.parent.mkdir(parents=True, exist_ok=True)
-        fig.savefig(args.out, dpi=120)
-        plt.close(fig)
-        print(f"plot_scenario_manual: wrote {args.out}")
-    else:
-        interactive_show(fig)
-    return 0
-
-
-def _parse_args(argv: list[str]) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
+    return run_plotter(
+        argv,
+        schema=_SCHEMA,
+        build_figure=build_figure,
         description=(
             "Plot histogram-based scenario analysis for the "
-            "MANUAL_DRIVING / DRIVER_OVERRIDE segments of one telemetry "
-            "run. With no PATH argument the most recently modified "
-            "runs/*/telemetry.csv is used."
+            "MANUAL_DRIVING / DRIVER_OVERRIDE segments of one telemetry run."
         ),
     )
-    parser.add_argument(
-        "path", nargs="?", default=None,
-        help="Run directory (containing telemetry.csv) or CSV file path.",
-    )
-    parser.add_argument(
-        "--out", type=Path, default=None,
-        help="Save the figure as PNG instead of opening an interactive window.",
-    )
-    return parser.parse_args(argv)
 
 
 # =================================================================
@@ -180,11 +133,11 @@ def build_figure(data: dict) -> plt.Figure:
 def _hist(ax, values: list[float], **kwargs) -> None:
     """Histogram panel with graceful degradation for empty inputs."""
     if not values:
-        _empty_axes(ax, "no data")
+        empty_axes(ax, "no data")
         return
     filtered = [v for v in values if not math.isnan(v)]
     if not filtered:
-        _empty_axes(ax, "column not logged")
+        empty_axes(ax, "column not logged")
         ax.set_title(kwargs.get("title", kwargs.get("label", "")),
                      fontweight="bold")
         return
@@ -198,7 +151,7 @@ def _panel_angle_timeseries(ax, data: dict) -> None:
     real = data["real_angles"]
     target = data["effective_angles"]
     if not t or not real:
-        _empty_axes(ax, "no data")
+        empty_axes(ax, "no data")
         return
 
     blocks = compute_state_blocks(t, data["states"])
@@ -225,7 +178,7 @@ def _panel_pedals_timeseries(ax, data: dict) -> None:
     accel = data["pedal_accel"]
     brake = data["pedal_brake"]
     if not t or (not accel and not brake):
-        _empty_axes(ax, "no data")
+        empty_axes(ax, "no data")
         return
 
     blocks = compute_state_blocks(t, data["states"])
@@ -260,7 +213,7 @@ def _panel_pedals_distribution(ax, data: dict) -> None:
     accel = [v for v in accel_raw if not math.isnan(v)]
     brake = [v for v in brake_raw if not math.isnan(v)]
     if not accel and not brake:
-        _empty_axes(ax, "no data")
+        empty_axes(ax, "no data")
         return
 
     bins = [i / 20.0 for i in range(21)]  # 20 bins from 0..1
@@ -309,7 +262,7 @@ def _panel_gear_selector(ax, data: dict) -> None:
     has_command = any(_is_finite(v) for v in command)
     has_requested = any(_is_finite(v) for v in requested)
     if not t or not (has_current or has_command or has_requested):
-        _empty_axes(ax, "gear columns not logged")
+        empty_axes(ax, "gear columns not logged")
         return
 
     blocks = compute_state_blocks(t, data["states"])
@@ -360,13 +313,6 @@ def _panel_gear_selector(ax, data: dict) -> None:
 def _diff(a: list[float], b: list[float]) -> list[float]:
     """Element-wise ``a - b`` truncated to the shorter list."""
     return [x - y for x, y in zip(a, b)]
-
-
-def _empty_axes(ax, message: str) -> None:
-    ax.text(0.5, 0.5, message, ha="center", va="center",
-            transform=ax.transAxes, color="#888", fontsize=11, style="italic")
-    ax.set_xticks([])
-    ax.set_yticks([])
 
 
 def _is_finite(value: float) -> bool:
@@ -450,11 +396,6 @@ _SCHEMA = TelemetrySchema(
         ColumnSpec("gear_blocked", ("dbg_gear_shift_blocked",), fallback=NAN),
     ),
 )
-
-
-def _read_csv(filepath: str) -> dict | None:
-    """Load every column the manual-scenario panels need."""
-    return load_telemetry(filepath, _SCHEMA)
 
 
 if __name__ == "__main__":  # pragma: no cover - CLI entry point

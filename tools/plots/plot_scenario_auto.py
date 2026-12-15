@@ -6,7 +6,6 @@ acceleration, and error-vs-speed correlation.
 """
 from __future__ import annotations
 
-import argparse
 import math
 import sys
 from pathlib import Path
@@ -17,20 +16,19 @@ import numpy as np
 sys.path.append(str(Path(__file__).resolve().parents[2]))
 
 from core.enums import SystemState  # noqa: E402
-from tools._run_paths import TelemetryNotFoundError, resolve_telemetry_csv  # noqa: E402
 from tools.plots._common import (  # noqa: E402
     apply_standard_figure_layout,
+    empty_axes,
     fault_steering_summary_lines,
-    interactive_show,
     load_profile_snapshot,
     plot_hist_with_stats,
+    run_plotter,
 )
 from tools.plots._loader import (  # noqa: E402
     COL,
     NAN,
     ColumnSpec,
     TelemetrySchema,
-    load_telemetry,
 )
 
 # State subset this plotter scopes to. Kept as a module-level constant so
@@ -48,61 +46,16 @@ _SCATTER_MAX_POINTS = 4000
 # =================================================================
 
 def main(argv: list[str] | None = None) -> int:
-    args = _parse_args(list(argv) if argv is not None else sys.argv[1:])
-
-    if args.out is not None:
-        plt.switch_backend("Agg")
-
-    try:
-        filepath = resolve_telemetry_csv(args.path)
-    except TelemetryNotFoundError as exc:
-        print(str(exc), file=sys.stderr)
-        return 1
-
-    data = _read_csv(filepath)
-    if data is None:
-        return 1
-
-    if not data["times"]:
-        print(
-            "plot_scenario_auto: no AUTOMATED_DRIVING frames in telemetry CSV "
-            "(file is empty or driver never engaged the autonomy); "
-            "nothing to plot.",
-            file=sys.stderr,
-        )
-        return 0
-
-    profile = load_profile_snapshot(filepath)
-    fig = build_figure(data, profile=profile)
-
-    if args.out is not None:
-        args.out.parent.mkdir(parents=True, exist_ok=True)
-        fig.savefig(args.out, dpi=120)
-        plt.close(fig)
-        print(f"plot_scenario_auto: wrote {args.out}")
-    else:
-        interactive_show(fig)
-    return 0
-
-
-def _parse_args(argv: list[str]) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
+    return run_plotter(
+        argv,
+        schema=_SCHEMA,
+        build_figure=build_figure,
         description=(
             "Plot histogram-based scenario analysis for the "
-            "AUTOMATED_DRIVING segments of one telemetry run. "
-            "With no PATH argument the most recently modified "
-            "runs/*/telemetry.csv is used."
+            "AUTOMATED_DRIVING segments of one telemetry run."
         ),
+        extra_inputs=lambda csv_path: {"profile": load_profile_snapshot(csv_path)},
     )
-    parser.add_argument(
-        "path", nargs="?", default=None,
-        help="Run directory (containing telemetry.csv) or CSV file path.",
-    )
-    parser.add_argument(
-        "--out", type=Path, default=None,
-        help="Save the figure as PNG instead of opening an interactive window.",
-    )
-    return parser.parse_args(argv)
 
 
 # =================================================================
@@ -169,13 +122,13 @@ def build_figure(data: dict, *, profile: dict | None = None) -> plt.Figure:
 def _hist(ax, values: list[float], **kwargs) -> None:
     """Histogram panel with graceful degradation for empty inputs."""
     if not values:
-        _empty_axes(ax, "no data")
+        empty_axes(ax, "no data")
         return
     filtered = [v for v in values if not math.isnan(v)]
     if not filtered:
         # Every sample is NaN -> the source column is absent from the
         # CSV header. Show a friendly notice rather than an empty plot.
-        _empty_axes(ax, "column not logged")
+        empty_axes(ax, "column not logged")
         ax.set_title(kwargs.get("title", kwargs.get("label", "")),
                      fontweight="bold")
         return
@@ -187,7 +140,7 @@ def _hist_wheel_angle(ax, data: dict) -> None:
     real = [v for v in data["real_angles"] if not math.isnan(v)]
     target = [v for v in data["effective_angles"] if not math.isnan(v)]
     if not real:
-        _empty_axes(ax, "no data")
+        empty_axes(ax, "no data")
         return
     plot_hist_with_stats(
         ax, real, label="Wheel angle", units="deg",
@@ -208,7 +161,7 @@ def _hist_lateral_accel(ax, data: dict) -> None:
     """Lateral acceleration histogram - graceful when ay is not logged."""
     ay = [v for v in data["vehicle_ay"] if not math.isnan(v)]
     if not ay:
-        _empty_axes(ax, "lateral acceleration not logged")
+        empty_axes(ax, "lateral acceleration not logged")
         ax.set_title("Lateral acceleration ay", fontweight="bold")
         return
     plot_hist_with_stats(
@@ -222,7 +175,7 @@ def _scatter_error_vs_speed(ax, errors: list[float],
     """|angle error| vs. vehicle speed scatter."""
     ax.set_title("|angle error| vs. vehicle speed", fontweight="bold")
     if not errors or not speeds:
-        _empty_axes(ax, "no data")
+        empty_axes(ax, "no data")
         return
     # Filter out (NaN, NaN) pairs so points with a missing column don't
     # land at (0, 0) or break ``np.percentile`` further down.
@@ -232,7 +185,7 @@ def _scatter_error_vs_speed(ax, errors: list[float],
         if not (math.isnan(s) or math.isnan(e))
     ]
     if not pairs:
-        _empty_axes(ax, "column not logged")
+        empty_axes(ax, "column not logged")
         return
     xs = [p[0] for p in pairs]
     ys = [p[1] for p in pairs]
@@ -356,13 +309,6 @@ def _safety_thresholds(profile: dict | None) -> dict:
     return {"angle_lines": angle_lines, "vel_lines": vel_lines}
 
 
-def _empty_axes(ax, message: str) -> None:
-    ax.text(0.5, 0.5, message, ha="center", va="center",
-            transform=ax.transAxes, color="#888", fontsize=11, style="italic")
-    ax.set_xticks([])
-    ax.set_yticks([])
-
-
 _SCHEMA = TelemetrySchema(
     tool_name="plot_scenario_auto",
     include_states=TARGET_STATES,
@@ -392,11 +338,6 @@ _SCHEMA = TelemetrySchema(
         ColumnSpec("real_jerk", (COL.REAL_WHEEL_JERK,), absent_fallback=NAN),
     ),
 )
-
-
-def _read_csv(filepath: str) -> dict | None:
-    """Load every column the scenario panels need, scoped to TARGET_STATES."""
-    return load_telemetry(filepath, _SCHEMA)
 
 
 if __name__ == "__main__":  # pragma: no cover - CLI entry point
