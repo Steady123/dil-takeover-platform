@@ -1,43 +1,27 @@
 # tools/dev_scripts
 
-Scripts for manual checks of hardware and simulator connections at the bench.
-They need the real device or a running CarMaker, except where noted.
-
-- They are not tested, not run in CI, and may lag behind the platform code.
-- Many of them have fixed settings at the top of the file (device index, port,
-  output file). Read the file before you start it. Some print German text.
-- `write_ffb_sdl2.py` applies force to the wheel. Read the safety notes in
-  [`infrastructure/hardware/README.md`](../../infrastructure/hardware/README.md)
-  first.
-
-For normal work use the tools in [`tools/README.md`](../README.md), for example
-`discover_hardware.py` to find devices and `relay_selftest.py` for the seat
-vibration relay.
+Small scripts for manual checks at the bench. They are not tested, not run in CI,
+and may lag behind the platform code. Some have fixed settings at the top of the
+file (device index, port), so read a script before you start it. Run them from the
+repository root.
 
 | Script | Needs | Purpose |
 |---|---|---|
-| `scan_sdl2.py` | SDL2 device | List the connected SDL2 devices and watch their input |
-| `check_sdl_range.py` | SDL2 device | Show the axis range of the wheel |
-| `read_wheel_info_saving.py` | SDL2 device | Record angle and filtered speeds to `sdl2_wheel_telemetry.csv` |
-| `plot_data.py` | That CSV | Plot `sdl2_wheel_telemetry.csv`. Does not read `telemetry.csv` of a run. |
-| `write_ffb_sdl2.py` | SDL2 wheel | Force-feedback spring test. Runs until Ctrl+C. |
-| `audio_cue_lab.py` | Loudspeaker | Play the audio cues, see below |
 | `cluster_demo.py` | Browser | Send synthetic data to `cluster_ui/index.html` on `ws://127.0.0.1:8765`. No simulator needed. |
+| `audio_cue_lab.py` | Loudspeaker, `audio` extra | Play the audio cues, see below |
 | `monitor_carmaker_sim_status.py` | CarMaker | Show changes of the CarMaker `SimStatus`. Options: `--host`, `--port`, `--duration`, `--rate`, `--raw` |
-| `pycarmaker_read_test.py` | CarMaker | Connection test with latency samples |
-| `pycarmaker_wrapper_test.py` | CarMaker | Latency measurements of the pycarmaker connection |
-| `pycarmaker_jitter_diagnostic.py` | CarMaker | Timing jitter of the connection |
-| `dva_read_write_test.py` | CarMaker | Read and write quantities through CarMaker direct variable access (DVA), results as CSV |
-| `dva_analyze_results.py` | Those CSVs | Plot `dva_test_separate.csv` and `dva_test_shared.csv` |
+| `write_ffb_sdl2.py` | SDL2 wheel | Force-feedback spring test. Runs until Ctrl+C. |
+
+`write_ffb_sdl2.py` applies force to the wheel. Read the safety notes in
+[`infrastructure/hardware/README.md`](../../infrastructure/hardware/README.md) first.
 
 ## audio_cue_lab.py
 
-Run it from the repository root. The platform must be installed with the `audio`
-extra (see the root [`README.md`](../../README.md)).
+Install the platform with the `audio` extra first, see the root
+[`README.md`](../../README.md).
 
 ```bash
 python tools/dev_scripts/audio_cue_lab.py --scenario mixed
-python tools/dev_scripts/audio_cue_lab.py --scenario indicator --indicator-file C:/audio/tick.mp3
 python tools/dev_scripts/audio_cue_lab.py --scenario fault --fault-file C:/audio/warning.mp3 --duration-s 5
 ```
 
@@ -47,6 +31,22 @@ python tools/dev_scripts/audio_cue_lab.py --scenario fault --fault-file C:/audio
 | `fault` | One warning when the fault starts |
 | `mixed` (default) | Indicator ticks and one warning |
 
-Only MP3 files are supported. Without `--indicator-file` and `--fault-file` the
-script plays `indicator_tick.mp3` and `fault_warning.mp3` from
-`infrastructure/audio/`. The default duration is 8 s.
+`--indicator-file` and `--fault-file` take MP3 files only. Without them the script
+plays `indicator_tick.mp3` and `fault_warning.mp3` from `infrastructure/audio/`. The
+default duration is 8 s.
+
+## Other questions
+
+| Question | Use |
+|---|---|
+| Which SDL2 devices are connected? | `python tools/hardware/discover_hardware.py`, see [`tools/README.md`](../README.md#discover_hardware) |
+| Which range does each axis of device N have? | `python tools/hardware/discover_hardware.py --device N --duration 15` |
+| How old are the CarMaker data and commands in a run? | `python tools/plots/plot_loop_health.py RUN`, columns `sim_age_ms`, `sim_cmd_queue_age_ms` and `sim_snapshot_age_at_cmd_ms` |
+| Does the control loop keep its rate? | The same plot, columns `dt_raw` and `loop_miss_rate_pct` |
+
+The tag `v1.0.0` keeps the scripts of finished investigations: SDL2 axis and
+velocity filter checks (`scan_sdl2.py`, `check_sdl_range.py`,
+`read_wheel_info_saving.py`, `plot_data.py`), pycarmaker latency benchmarks
+(`pycarmaker_wrapper_test.py`, `pycarmaker_jitter_diagnostic.py`) and a test of
+CarMaker direct variable access (`dva_*.py`).
+Show one with `git show v1.0.0:tools/dev_scripts/<name>.py`.

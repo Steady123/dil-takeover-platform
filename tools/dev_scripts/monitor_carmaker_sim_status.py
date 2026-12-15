@@ -1,17 +1,13 @@
 """Live-monitor for CarMaker's ``SimStatus`` stream.
 
-============================================================
-Diagnoseskript: verbindet sich ueber pyCarMaker mit CarMaker,
-abonniert ausschliesslich die ``SimStatus``-Quantity und
-loggt jede Aenderung mit Zeitstempel + Klartext-Bedeutung
-(siehe :class:`CarMakerSimStatus`).
+Connects to CarMaker through pycarmaker, subscribes only to the ``SimStatus``
+quantity and prints every change with a timestamp and the name of the value
+(see :class:`CarMakerSimStatus`).
 
-Damit laesst sich pruefen, welche Status-Werte CarMaker
-tatsaechlich sendet, wenn man im GUI eine Simulation
-startet, pausiert und beendet -- und ob unsere Annahme
-"RUNNING == 1" korrekt ist.
+Use it to check which status values CarMaker really sends when you start, pause
+and stop a simulation in the GUI, and whether "RUNNING == 1" holds.
 
-Nutzung:
+Usage:
     python tools/dev_scripts/monitor_carmaker_sim_status.py
     python tools/dev_scripts/monitor_carmaker_sim_status.py --duration 120
     python tools/dev_scripts/monitor_carmaker_sim_status.py --rate 50 --raw
@@ -53,8 +49,8 @@ def _now_ts() -> str:
 def _print_legend() -> None:
     """Print the known SimStatus values from the codebase."""
     print()
-    print("Bekannte SimStatus-Werte (aus core.enums.CarMakerSimStatus):")
-    print(f"  {'Wert':>5}  Name")
+    print("Known SimStatus values (from core.enums.CarMakerSimStatus):")
+    print(f"  {'Value':>5}  Name")
     print(f"  {'-'*5}  {'-'*22}")
     for member in sorted(CarMakerSimStatus, key=lambda m: m.value, reverse=True):
         print(f"  {member.value:>5}  {member.name}")
@@ -69,16 +65,16 @@ def monitor(
     show_raw: bool,
 ) -> None:
     """Open the connection, poll ``SimStatus`` and log every transition."""
-    print(f"Verbinde mit CarMaker auf {host}:{port} ...")
+    print(f"Connecting to CarMaker at {host}:{port} ...")
     cm = CarMaker(host, port)
     cm.connect()
 
     q_status = Quantity(CarMakerConfig.READ_SIM_STATUS, Quantity.INT, True)
     cm.subscribe(q_status)
 
-    print(f"Verbunden. Polle SimStatus mit {rate_hz:.0f} Hz fuer {duration_s:.0f}s.")
-    print("Druecke jetzt im CarMaker GUI Start/Pause/Stop und beobachte die Ausgabe.")
-    print("Abbruch mit Ctrl+C.\n")
+    print(f"Connected. Polling SimStatus at {rate_hz:.0f} Hz for {duration_s:.0f}s.")
+    print("Now press Start/Pause/Stop in the CarMaker GUI and watch the output.")
+    print("Stop with Ctrl+C.\n")
 
     period = 1.0 / max(rate_hz, 1.0)
     deadline = time.perf_counter() + duration_s
@@ -88,7 +84,7 @@ def monitor(
     transitions = 0
     seen_values: dict[int, int] = {}
 
-    print(f"{'Zeit':<13} {'dt[s]':>8} {'Wert':>6}  Bedeutung")
+    print(f"{'Time':<13} {'dt[s]':>8} {'Value':>6}  Meaning")
     print(f"{'-'*13} {'-'*8} {'-'*6}  {'-'*22}")
 
     try:
@@ -96,7 +92,7 @@ def monitor(
             try:
                 cm.read()
             except Exception as e:
-                print(f"{_now_ts():<13} {'':>8} {'':>6}  read() Fehler: {e}")
+                print(f"{_now_ts():<13} {'':>8} {'':>6}  read() error: {e}")
                 time.sleep(period)
                 continue
 
@@ -128,7 +124,7 @@ def monitor(
 
             time.sleep(period)
     except KeyboardInterrupt:
-        print("\nAbgebrochen durch Benutzer.")
+        print("\nStopped by user.")
     finally:
         try:
             cm.disconnect()
@@ -136,40 +132,40 @@ def monitor(
             pass
 
     # ---------------------------------------------------------------
-    # Zusammenfassung
+    # Summary
     # ---------------------------------------------------------------
     print()
     print("=" * 60)
-    print("ZUSAMMENFASSUNG")
+    print("SUMMARY")
     print("=" * 60)
-    print(f"  Beobachtungsdauer: {time.perf_counter() - start_wall:.1f}s")
-    print(f"  Statuswechsel:     {transitions}")
-    print(f"  Letzter Status:    {last_status}  ({_status_label(last_status)})")
+    print(f"  Observation time:  {time.perf_counter() - start_wall:.1f}s")
+    print(f"  Status changes:    {transitions}")
+    print(f"  Last status:       {last_status}  ({_status_label(last_status)})")
     print()
-    print("  Werte-Histogramm (Wert: Anzahl Reads):")
+    print("  Value histogram (value: number of reads):")
     if not seen_values:
-        print("    (keine Werte empfangen)")
+        print("    (no values received)")
     else:
         for value in sorted(seen_values.keys(), reverse=True):
             print(f"    {value:>4}  ({_status_label(value):<22})  "
                   f"x {seen_values[value]}")
     print()
-    print("  Hinweise zur Auswertung:")
-    print("  - Erwartet beim 'Start' im CarMaker GUI:")
+    print("  How to read the result:")
+    print("  - Expected after 'Start' in the CarMaker GUI:")
     print("        IDLE(-2) -> PREPROCESSING(-1) -> INIT_DONE(0) -> RUNNING(1)")
-    print("  - Erwartet beim 'Stop':")
+    print("  - Expected after 'Stop':")
     print("        RUNNING(1) -> POSTPROCESSING(-3) -> IDLE(-2)")
-    print("  - Falls 0 (INIT_DONE) waehrend einer aktiven Fahrt persistiert,")
-    print("    sendet CarMaker entgegen der Annahme keinen Wechsel auf 1 (RUNNING)")
-    print("    -> dann muss das Telemetrie-Gate in ControlLoop._is_sim_running")
-    print("       angepasst werden (z.B. status >= INIT_DONE).")
+    print("  - If 0 (INIT_DONE) persists during an active drive, CarMaker does not")
+    print("    switch to 1 (RUNNING) as expected. The platform accepts this:")
+    print("    domain/orchestration/state_machine.py treats every status >= INIT_DONE")
+    print("    as a running simulation.")
     print()
 
 
 def main() -> None:
     """CLI entrypoint."""
     parser = argparse.ArgumentParser(
-        description="Live-Monitor fuer CarMaker SimStatus-Transitions.",
+        description="Live monitor for CarMaker SimStatus transitions.",
     )
     parser.add_argument(
         "--host",
@@ -186,18 +182,18 @@ def main() -> None:
         "--duration", "-t",
         type=float,
         default=120.0,
-        help="Maximale Beobachtungsdauer in Sekunden (default: 120).",
+        help="Maximum observation time in seconds (default: 120).",
     )
     parser.add_argument(
         "--rate", "-r",
         type=float,
         default=20.0,
-        help="Polling-Rate in Hz (default: 20).",
+        help="Polling rate in Hz (default: 20).",
     )
     parser.add_argument(
         "--raw",
         action="store_true",
-        help="Jeden Read ausgeben, nicht nur Transitions (sehr gespraechig).",
+        help="Print every read, not only transitions (very verbose).",
     )
     args = parser.parse_args()
 
@@ -212,7 +208,7 @@ def main() -> None:
             show_raw=args.raw,
         )
     except Exception as e:
-        print(f"Fehler: {e}", file=sys.stderr)
+        print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)
 
 
