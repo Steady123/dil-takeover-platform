@@ -16,6 +16,8 @@ port 8765). The page only displays it and sends nothing back.
 | `*.png` | Images; the page uses `autopilot_wheel.png`, `ego.png` and `traffic_rear.png` |
 
 The two HTML files are separate copies. Make every change in both.
+`tests/cluster_ui/test_cluster_ui_connection.py` checks that their connection logic
+is identical.
 
 URL parameters of the page:
 
@@ -133,8 +135,9 @@ Check in this order:
    Test-NetConnection 192.168.1.10 -Port 8765        # Windows
    ```
 
-6. Does the browser console (F12) show `cluster websocket error` or
-   `cluster websocket closed`? Then the page is trying to connect without success.
+6. Does the browser console (F12) show `cluster websocket error, reconnecting` or
+   `cluster websocket connect timeout, reconnecting`? Then the page is trying to
+   connect without success.
 
 ## Timing and loss of connection
 
@@ -143,9 +146,17 @@ Check in this order:
   reaction times; use the telemetry for that.
 - If no new snapshot is available, the server repeats the last one about every
   2 s.
-- If the page receives nothing for more than 6 s, it closes the connection. After
-  any loss of connection it shows the default view described above and tries to
-  reconnect every 1 to 2 s. You do not need to reload the page.
+- The server sends default values from the moment it starts, so a page that
+  connects while the app is still starting also receives data.
+- If the page receives nothing for more than 6 s, it replaces the connection. After
+  any loss of connection it shows the default view described above.
+- The page reconnects by itself, also after a restart of the app. It gives up a
+  connection attempt that is not open after 3 s and starts a new one 1 s later, so
+  it connects within about 4 s after the server is ready. The time limit is needed
+  because the Windows firewall can leave an attempt without an answer for minutes.
+- After 30 s without data the page reloads itself, but only if the web server that
+  delivered it still answers. While the app is not running, this repeats about
+  every 30 s.
 - A browser that does not accept data within 1 s is disconnected, so that it does
   not delay other displays.
 - When the app ends, it sends a snapshot with default values.

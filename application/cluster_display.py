@@ -29,6 +29,11 @@ class ClusterDisplay:
         self._builder = builder or ClusterSnapshotBuilder()
         self._update_period_s = update_period_s
         self._last_publish_s: float = 0.0
+        # Cache an idle snapshot before the server listens: a browser that
+        # connects during startup (wheel, CarMaker) gets a frame at once and
+        # heartbeats from then on, instead of a silent link that its stale
+        # watchdog would keep dropping.
+        self._server.publish(ClusterSnapshot().to_json())
         self._server.start()
 
     def update(self, context: ControlLoopContext, command: ControlCommand) -> None:

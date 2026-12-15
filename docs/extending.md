@@ -314,7 +314,7 @@ Steps: adapter class, config dataclass and `RunProfile` field (section 2), `_LAY
 
 1. Add the field with a default to `ClusterSnapshot` in `application/cluster_snapshot.py`.
 2. Fill it in `ClusterSnapshotBuilder.build()`. Without this step the browser always receives the default.
-3. Render it in `cluster_ui/index.html`, and give it a value in `DEFAULT_SNAPSHOT` there.
+3. Render it in `cluster_ui/index.html` and `cluster_ui/index_mirrored.html`, and give it a value in `DEFAULT_SNAPSHOT` in both files.
 
 Tests: `tests/application/test_cluster_snapshot.py`, `tests/application/test_cluster_display.py`, `tests/application/test_cluster_server.py` and `tests/cluster_ui/`. The payload is described in [`cluster_ui/README.md`](../cluster_ui/README.md).
 
