@@ -18,6 +18,10 @@ with pytest.MonkeyPatch().context() as _mp:
 
     from core.context import ControlLoopContext, SimulatorState  # noqa: E402
     from core.results import ControlCommand, FFBCommand  # noqa: E402
+    from infrastructure.simulator.carmaker.carmaker_channels import (  # noqa: E402
+        READ_CHANNELS,
+        WRITE_CHANNELS,
+    )
     from infrastructure.simulator.carmaker.carmaker_worker import CarMakerWorker, PendingCommand  # noqa: E402
     from infrastructure.telemetry.data_logger import DataLogger  # noqa: E402
     from infrastructure.timing import LoopTimer  # noqa: E402
@@ -79,24 +83,15 @@ def _make_worker() -> CarMakerWorker:
     """Build a CarMakerWorker with a fully mocked connection."""
     conn = MagicMock()
     conn.initial_status = 1
-    qty = MagicMock()
-    qty.data = 0.0
-    for attr in (
-        "q_target_steer_angle", "q_target_steer_vel", "q_veh_speed",
-        "q_distance", "q_vehicle_gas", "q_sim_time", "q_yaw_rate", "q_lateral_accel",
-        "q_selector_ctrl", "q_indicator_left", "q_indicator_right", "q_speed_limit",
-        "q_lane_right_type",
-        "q_lane_right_width", "q_lane_left_type", "q_lane_left_width",
-        "q_obj_left_dist", "q_obj_center_dist", "q_obj_right_dist",
-        "q_sim_status", "q_steer_cmd", "q_gas_cmd", "q_brake_cmd",
-        "q_selector_cmd",
-    ):
-        setattr(conn, attr, qty)
+    # ``data`` must be a number: ``float(MagicMock())`` is 1.0 and would hide a wrong attribute name.
+    conn.q_sim_time, conn.q_sim_status, conn.q_selector_ctrl = (MagicMock(data=0.0) for _ in range(3))
+    conn.read_quantities = {channel.field: MagicMock(data=0.0) for channel in READ_CHANNELS}
+    conn.write_quantities = {channel.command: object() for channel in WRITE_CHANNELS}
     conn.cm = MagicMock()
     conn.cm.read = MagicMock(return_value=None)
     conn.cm.DVA_write = MagicMock(return_value=None)
     conn.cm.DVA_release = MagicMock(return_value=None)
-    return CarMakerWorker(conn, sleep_s=0.0001, verbose=False)
+    return CarMakerWorker(conn, sleep_s=0.0001)
 
 
 def _wait_for_positive_diagnostic(
@@ -131,6 +126,15 @@ def _wait_for_snapshot_seq(
             return snapshot
         time.sleep(0.001)
     pytest.fail(f"snapshot seq did not advance beyond {seq}; last snapshot={snapshot}")
+
+
+def _wait_for_fresh_snapshot(worker: CarMakerWorker):
+    """Poll until a read that started after this call is published.
+
+    The next snapshot can come from a pass that had already converted its values when the test changed them.
+    The one after that cannot.
+    """
+    return _wait_for_snapshot_seq(worker, worker.get_snapshot().seq + 1)
 
 
 def _wait_for_selector_value(
@@ -207,19 +211,11 @@ class TestCarMakerWorkerLatencyDiagnostics:
         try:
             worker.stop()
             conn = worker._conn
-            selector_quantity = object()
-            steer_quantity = object()
-            gas_quantity = object()
-            brake_quantity = object()
-            conn.q_selector_cmd = selector_quantity
-            conn.q_steer_cmd = steer_quantity
-            conn.q_gas_cmd = gas_quantity
-            conn.q_brake_cmd = brake_quantity
             conn.cm.DVA_write.reset_mock()
 
-            worker._apply_dva_commands(conn.cm, conn, None, None, None, -9)
+            worker._apply_dva_commands({"selector": -9})
 
-            conn.cm.DVA_write.assert_called_once_with(selector_quantity, -9)
+            conn.cm.DVA_write.assert_called_once_with(conn.write_quantities["selector"], -9)
             assert worker.dva_selector_active is True
         finally:
             worker.stop()
@@ -235,8 +231,7 @@ class TestCarMakerWorkerLatencyDiagnostics:
             assert snapshot.selector_ctrl == 1
 
             conn.q_selector_ctrl.data = UNREADABLE_SELECTOR_SENTINEL
-            seq_after_sentinel_write = worker.get_snapshot().seq
-            preserved = _wait_for_snapshot_seq(worker, seq_after_sentinel_write)
+            preserved = _wait_for_fresh_snapshot(worker)
             assert preserved.selector_ctrl == 1
 
             conn.q_selector_ctrl.data = 2
@@ -250,9 +245,9 @@ class TestCarMakerWorkerLatencyDiagnostics:
         worker = _make_worker()
         try:
             conn = worker._conn
-            conn.q_speed_limit.data = 22.222
-            snapshot = _wait_for_snapshot_seq(worker, worker.get_snapshot().seq)
-            assert snapshot.speed_limit_m_s == pytest.approx(22.222)
+            conn.read_quantities["speed_limit_m_s"].data = 22.222
+            snapshot = _wait_for_fresh_snapshot(worker)
+            assert snapshot.values["speed_limit_m_s"] == pytest.approx(22.222)
         finally:
             worker.stop()
 

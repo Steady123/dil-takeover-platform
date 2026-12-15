@@ -5,75 +5,70 @@ import logging
 import math
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
+from infrastructure.simulator.carmaker.carmaker_channels import (
+    READ_CHANNELS,
+    WRITE_CHANNELS,
+    ReadChannel,
+    WriteChannel,
+)
 from infrastructure.simulator.carmaker.carmaker_connection import CarMakerConnection
 
 logger = logging.getLogger(__name__)
 
 
+def _default_values() -> dict[str, float | int | None]:
+    """Return the values of all read channels before the first read."""
+    return {channel.field: channel.default for channel in READ_CHANNELS}
+
+
 @dataclass(slots=True)
 class ReadSnapshot:
-    """Current data record from CarMaker (thread-safe copy)."""
+    """Data of one CarMaker read. Never changed after the worker has published it."""
     seq: int = 0
     sim_time_s: float = 0.0
     wall_time_s: float = 0.0
-    target_angle_deg: float = 0.0
-    target_velocity_deg_s: float = 0.0
-    veh_speed_kmh: float = 0.0
-    distance_from_start_m: float = 0.0
-    veh_gas: float = 0.0
-    dm_gas: float = 0.0
-    dm_brake: float = 0.0
     sim_status: int = -1
-    yaw_rate_deg_s: float = 0.0
-    lateral_accel_m_s2: float = 0.0
-    lateral_deviation_m: float = 0.0
-    steering_torque_nm: float = 0.0
-    longitudinal_accel_m_s2: float = 0.0
     selector_ctrl: int | None = None
-    indicator_left: int | None = None
-    indicator_right: int | None = None
-    speed_limit_m_s: float | None = None
-    lane_right_type: int | None = None
-    lane_right_width_m: float | None = None
-    lane_left_type: int | None = None
-    lane_left_width_m: float | None = None
-    heading_error_rad: float = 0.0
-    road_lat_slope_rad: float = 0.0
-    obj_left_dist_m: float | None = None
-    obj_center_dist_m: float | None = None
-    obj_right_dist_m: float | None = None
+    # Converted values by ``SimulatorState`` field, one per line of READ_CHANNELS.
+    values: dict[str, float | int | None] = field(default_factory=_default_values)
     valid: bool = False
+
+    @property
+    def dm_gas(self) -> float:
+        """IPGDriver throttle (0.0 to 1.0), for the soft-throttle mix."""
+        return self.values["autopilot_gas"]
+
+    @property
+    def dm_brake(self) -> float:
+        """IPGDriver brake (0.0 to 1.0), for the soft-throttle gate."""
+        return self.values["autopilot_brake"]
 
 
 @dataclass(slots=True)
 class PendingCommand:
-    """Control command for CarMaker (every DVA channel)."""
-    steering_cmd_deg: float | None = None
-    gas_cmd: float | None = None
-    brake_cmd: float | None = None
-    selector_cmd: int | None = None
-    seq: int = 0
-    valid: bool = False
+    """Command values by ``WriteChannel.command``; ``None`` releases the channel."""
+    values: dict[str, float | int | None] = field(default_factory=dict)
     enqueue_time_s: float = 0.0
 
 
 class CarMakerWorker:
-    """Background thread that runs the TCP I/O with CarMaker."""
+    """Background thread that runs the TCP I/O with CarMaker.
 
-    def __init__(self, conn: CarMakerConnection, sleep_s: float = 0.001, verbose: bool = False):
+    One thread does all cyclic reads and writes, so their requests and answers cannot mix on the one socket.
+    ``_lock`` protects the handover of commands and snapshots between this thread and the control loop. It is
+    never held during TCP I/O, so the control loop never waits for the network.
+    """
+
+    def __init__(self, conn: CarMakerConnection, sleep_s: float = 0.001):
         """Start the background thread and initialise snapshot/diagnostics counters."""
         self._conn = conn
         self._sleep_s = sleep_s
-        self._verbose = verbose
 
-        # DVA status per channel.
-        self._dva_steer_active = False
-        self._dva_gas_active = False
-        self._dva_brake_active = False
-        self._dva_selector_active = False
+        # Which channels are currently overridden. Only the worker thread writes this.
+        self._dva_active = {channel.command: False for channel in WRITE_CHANNELS}
 
         # Shared State
         self._lock = threading.Lock()
@@ -82,7 +77,8 @@ class CarMakerWorker:
             valid=True,
             wall_time_s=time.perf_counter(),
         )
-        self._pending_command = PendingCommand()
+        # One slot instead of a queue: a newer command replaces one that was not sent yet.
+        self._pending_command: PendingCommand | None = None
 
         # Diagnostics
         self._worker_cycle_count = 0
@@ -125,15 +121,13 @@ class CarMakerWorker:
         brake: float | None,
         selector: int | None = None,
     ) -> None:
-        """Hand a new command over to the worker thread."""
+        """Hand a new command over to the worker thread. ``None`` releases a channel."""
+        command = PendingCommand(
+            values={"steer": steering_deg, "gas": gas, "brake": brake, "selector": selector},
+            enqueue_time_s=time.perf_counter(),
+        )
         with self._lock:
-            self._pending_command.steering_cmd_deg = steering_deg
-            self._pending_command.gas_cmd = gas
-            self._pending_command.brake_cmd = brake
-            self._pending_command.selector_cmd = selector
-            self._pending_command.seq += 1
-            self._pending_command.valid = True
-            self._pending_command.enqueue_time_s = time.perf_counter()
+            self._pending_command = command
 
     # =================================================================
     # Public: shutdown & debug
@@ -152,22 +146,22 @@ class CarMakerWorker:
     @property
     def dva_steer_active(self) -> bool:
         """True when the steering DVA channel is currently overridden."""
-        return self._dva_steer_active
+        return self._dva_active["steer"]
 
     @property
     def dva_gas_active(self) -> bool:
         """True when the accelerator DVA channel is currently overridden."""
-        return self._dva_gas_active
+        return self._dva_active["gas"]
 
     @property
     def dva_brake_active(self) -> bool:
         """True when the brake DVA channel is currently overridden."""
-        return self._dva_brake_active
+        return self._dva_active["brake"]
 
     @property
     def dva_selector_active(self) -> bool:
         """True when the selector DVA channel is currently overridden."""
-        return self._dva_selector_active
+        return self._dva_active["selector"]
 
     def get_diagnostics(self) -> dict:
         """Return worker diagnostics."""
@@ -197,83 +191,27 @@ class CarMakerWorker:
 
     def _run(self) -> None:
         """Background thread: write first, then read."""
-        read_seq = 0
-        cm = self._conn.cm
-        sf = CarMakerConnection.safe_float
-        si = CarMakerConnection.safe_int
-        q = self._conn
-
         while not self._stop_event.is_set():
             self._worker_cycle_count += 1
-            had_command = False
 
             # --- WRITE FIRST (minimal latency to the simulator) ---
-            enqueue_time = 0.0
-            snap_wall_time = 0.0
             with self._lock:
-                if self._pending_command.valid:
-                    steer_deg = self._pending_command.steering_cmd_deg
-                    gas_val = self._pending_command.gas_cmd
-                    brake_val = self._pending_command.brake_cmd
-                    selector_val = self._pending_command.selector_cmd
-                    enqueue_time = self._pending_command.enqueue_time_s
-                    snap_wall_time = self._latest_snapshot.wall_time_s
-                    self._pending_command.valid = False
-                    had_command = True
+                command, self._pending_command = self._pending_command, None
+                snapshot_time_s = self._latest_snapshot.wall_time_s
 
-            if had_command:
-                dequeue_time = time.perf_counter()
-                self._last_cmd_queue_age_s = dequeue_time - enqueue_time
-                self._apply_dva_commands(cm, q, steer_deg, gas_val, brake_val, selector_val)
-                apply_time = time.perf_counter()
-                self._last_snapshot_age_at_cmd_s = apply_time - snap_wall_time
+            if command is not None:
+                self._last_cmd_queue_age_s = time.perf_counter() - command.enqueue_time_s
+                self._apply_dva_commands(command.values)
+                self._last_snapshot_age_at_cmd_s = time.perf_counter() - snapshot_time_s
 
             # --- THEN READ (refresh the snapshot) ---
-            read_ok = False
-            now = time.perf_counter()
-            with self._lock:
-                last_selector_ctrl = self._latest_snapshot.selector_ctrl
-
+            # Time stamp before the read: the sample may look older than it is, but never younger.
+            read_start_s = time.perf_counter()
             try:
-                cm.read()
-
-                target_angle_deg = sf(q.q_target_steer_angle.data) * (180.0 / math.pi)
-                target_velocity_deg_s = sf(q.q_target_steer_vel.data) * (180.0 / math.pi)
-                veh_speed_kmh = sf(q.q_veh_speed.data) * 3.6
-                distance_from_start_m = sf(q.q_distance.data)
-                veh_gas = sf(q.q_vehicle_gas.data)
-                dm_gas = sf(q.q_dm_gas.data)
-                dm_brake = sf(q.q_dm_brake.data)
-                selector_ctrl = si(q.q_selector_ctrl.data, last_selector_ctrl)
-                sim_time_s = sf(q.q_sim_time.data)
-                yaw_rate_deg_s = sf(q.q_yaw_rate.data) * (180.0 / math.pi)
-                lateral_accel = sf(q.q_lateral_accel.data)
-                longitudinal_accel = sf(q.q_longitudinal_accel.data)
-                lateral_deviation = sf(q.q_lateral_deviation.data)
-                steering_torque = sf(q.q_steering_torque.data)
-                indicator_left = si(q.q_indicator_left.data, None)
-                indicator_right = si(q.q_indicator_right.data, None)
-                speed_limit_m_s = sf(q.q_speed_limit.data, None)
-                lane_right_type = si(q.q_lane_right_type.data, None)
-                lane_right_width_m = sf(q.q_lane_right_width.data, None)
-                lane_left_type = si(q.q_lane_left_type.data, None)
-                lane_left_width_m = sf(q.q_lane_left_width.data, None)
-                heading_error_rad = sf(q.q_heading_error.data, 0.0)
-                road_lat_slope_rad = sf(q.q_lateral_slope.data, 0.0)
-                obj_left_dist_m = self._safe_optional_obj_distance(q.q_obj_left_dist.data)
-                obj_center_dist_m = self._safe_optional_obj_distance(q.q_obj_center_dist.data)
-                obj_right_dist_m = self._safe_optional_obj_distance(q.q_obj_right_dist.data)
-                self._update_objbylane_availability_logging(
-                    obj_left_dist_m,
-                    obj_center_dist_m,
-                    obj_right_dist_m,
-                )
-
-                raw_status = si(q.q_sim_status.data, -2)
-                sim_status = 1 if raw_status >= 1 else raw_status
-
-                read_ok = True
+                self._conn.cm.read()
+                snapshot = self._parse_snapshot(read_start_s)
             except Exception as e:
+                # Keep the old snapshot with its ``seq``; the watchdog detects a stalled simulator by it.
                 self._read_fail_count += 1
                 self._last_read_exception = str(e)
                 if self._should_log_failure(self._read_fail_count):
@@ -282,142 +220,100 @@ class CarMakerWorker:
                         self._read_fail_count,
                         e,
                     )
-
-            if read_ok:
-                read_seq += 1
-                snapshot = ReadSnapshot(
-                    seq=read_seq,
-                    sim_time_s=sim_time_s,
-                    wall_time_s=now,
-                    target_angle_deg=target_angle_deg,
-                    target_velocity_deg_s=target_velocity_deg_s,
-                    veh_speed_kmh=veh_speed_kmh,
-                    distance_from_start_m=distance_from_start_m,
-                    veh_gas=veh_gas,
-                    dm_gas=dm_gas,
-                    dm_brake=dm_brake,
-                    selector_ctrl=selector_ctrl,
-                    sim_status=sim_status,
-                    yaw_rate_deg_s=yaw_rate_deg_s,
-                    lateral_accel_m_s2=lateral_accel,
-                    lateral_deviation_m=lateral_deviation,
-                    steering_torque_nm=steering_torque,
-                    longitudinal_accel_m_s2=longitudinal_accel,
-                    indicator_left=indicator_left,
-                    indicator_right=indicator_right,
-                    speed_limit_m_s=speed_limit_m_s,
-                    lane_right_type=lane_right_type,
-                    lane_right_width_m=lane_right_width_m,
-                    lane_left_type=lane_left_type,
-                    lane_left_width_m=lane_left_width_m,
-                    heading_error_rad=heading_error_rad,
-                    road_lat_slope_rad=road_lat_slope_rad,
-                    obj_left_dist_m=obj_left_dist_m,
-                    obj_center_dist_m=obj_center_dist_m,
-                    obj_right_dist_m=obj_right_dist_m,
-                    valid=True,
-                )
+            else:
                 with self._lock:
                     self._latest_snapshot = snapshot
 
-            # --- SLEEP only when idle (no command was pending) ---
-            if not had_command and self._sleep_s > 0.0:
+            # --- SLEEP only when idle: after a command the next one may already be waiting ---
+            if command is None and self._sleep_s > 0.0:
                 time.sleep(self._sleep_s)
+
+    # =================================================================
+    # Read path
+    # =================================================================
+
+    def _parse_snapshot(self, wall_time_s: float) -> ReadSnapshot:
+        """Convert the values of the last ``cm.read()`` into a new snapshot."""
+        conn = self._conn
+        # Read without the lock: only this thread replaces the snapshot.
+        previous = self._latest_snapshot
+
+        values = {
+            channel.field: self._parse(channel, conn.read_quantities[channel.field].data)
+            for channel in READ_CHANNELS
+        }
+        self._update_objbylane_availability_logging(
+            values["obj_left_dist_m"], values["obj_center_dist_m"], values["obj_right_dist_m"],
+        )
+        raw_status = CarMakerConnection.safe_int(conn.q_sim_status.data, -2)
+
+        return ReadSnapshot(
+            # Rises only here, so after a successful read.
+            seq=previous.seq + 1,
+            sim_time_s=CarMakerConnection.safe_float(conn.q_sim_time.data),
+            wall_time_s=wall_time_s,
+            # CarMakerSimStatus has no value above 1 (RUNNING).
+            sim_status=1 if raw_status >= 1 else raw_status,
+            # An unreadable selector keeps its last value. A default would look like a gear change.
+            selector_ctrl=CarMakerConnection.safe_int(conn.q_selector_ctrl.data, previous.selector_ctrl),
+            values=values,
+            valid=True,
+        )
+
+    @staticmethod
+    def _parse(channel: ReadChannel, data: Any) -> float | int | None:
+        """Convert one raw value to the type and unit of its context field."""
+        convert = CarMakerConnection.safe_int if channel.kind is int else CarMakerConnection.safe_float
+        value = convert(data, channel.default, channel.log_invalid)
+        return value if value is None or channel.factor == 1.0 else value * channel.factor
 
     # =================================================================
     # DVA Command Logic
     # =================================================================
 
-    def _apply_dva_commands(self, cm, q, steer_deg, gas_val, brake_val, selector_val) -> None:
-        """Process all DVA channels atomically in one cycle."""
-        channels = [
-            (q.q_steer_cmd, steer_deg, "steer", lambda d: d * (math.pi / 180.0)),
-            (q.q_gas_cmd, gas_val, "gas", lambda v: max(0.0, min(1.0, v))),
-            (q.q_brake_cmd, brake_val, "brake", lambda v: max(0.0, min(1.0, v))),
-            (q.q_selector_cmd, selector_val, "selector", int),
+    def _apply_dva_commands(self, values: dict[str, float | int | None]) -> None:
+        """Release the channels without a value and write all others."""
+        dropped = [
+            channel.command for channel in WRITE_CHANNELS
+            if values.get(channel.command) is None and self._dva_active[channel.command]
         ]
-        active_by_name = {
-            "steer": self._dva_steer_active,
-            "gas": self._dva_gas_active,
-            "brake": self._dva_brake_active,
-            "selector": self._dva_selector_active,
-        }
+        if dropped:
+            # ``DVA_release()`` releases EVERY channel (pycarmaker limit). The writes below
+            # take back the channels that should stay active.
+            try:
+                self._conn.cm.DVA_release()
+            except Exception as e:
+                # The flags stay set, so the next command tries the release again.
+                self._record_write_failure("DVA_release failed", e)
+                return
+            for name in self._dva_active:
+                self._dva_active[name] = False
 
-        # Classify: which channels want to write, which want to release?
-        want_write = [(qty, val, name, conv)
-                      for qty, val, name, conv in channels if val is not None]
-        want_release = [(qty, val, name, conv)
-                        for qty, val, name, conv in channels if val is None]
+        for channel in WRITE_CHANNELS:
+            value = values.get(channel.command)
+            if value is not None:
+                self._dva_write(channel, value)
 
-        # Check whether any active channel actually needs to be released.
-        any_needs_release = any(
-            active_by_name[name]
-            for _, _, name, _ in want_release
-        )
-
-        # --- Case 1: no channel needs releasing -> DVA_write only ---
-        if not any_needs_release:
-            for qty, val, name, conv in want_write:
-                self._dva_write(cm, qty, conv(val), name)
-            return
-
-        # --- Case 2/3: at least one active channel will be released ---
-        # ``DVA_release()`` releases EVERY channel (pycarmaker limit).
-        try:
-            cm.DVA_release()
-            self._dva_steer_active = False
-            self._dva_gas_active = False
-            self._dva_brake_active = False
-            self._dva_selector_active = False
-            if self._verbose:
-                released_names = [name for _, _, name, _ in want_release if active_by_name[name]]
-                kept_names = [name for _, _, name, _ in want_write]
-                logger.debug("[DVA] Released all for %s | re-writing: %s", released_names, kept_names)
-        except Exception as e:
-            self._write_fail_count += 1
-            self._last_write_exception = str(e)
-            if self._should_log_failure(self._write_fail_count):
-                logger.warning(
-                    "CarMaker DVA_release failed (count=%d): %s",
-                    self._write_fail_count,
-                    e,
-                )
-            return
-
-        # Immediately DVA_write() the channels that should stay active.
-        for qty, val, name, conv in want_write:
-            self._dva_write(cm, qty, conv(val), name)
-
-    def _dva_write(self, cm, quantity, out_val, channel_name: str) -> None:
+    def _dva_write(self, channel: WriteChannel, value: float | int) -> None:
         """Single ``DVA_write`` with error handling and status tracking."""
+        out_val = channel.convert(value)
         try:
-            cm.DVA_write(quantity, out_val)
-            setattr(self, f"_dva_{channel_name}_active", True)
+            self._conn.cm.DVA_write(self._conn.write_quantities[channel.command], out_val)
+            self._dva_active[channel.command] = True
         except Exception as e:
-            self._write_fail_count += 1
-            self._last_write_exception = str(e)
-            if self._should_log_failure(self._write_fail_count):
-                logger.warning(
-                    "CarMaker DVA_write failed for %s (count=%d): %s",
-                    channel_name,
-                    self._write_fail_count,
-                    e,
-                )
+            self._record_write_failure(f"DVA_write failed for {channel.command}", e)
+
+    def _record_write_failure(self, what: str, error: Exception) -> None:
+        """Count a failed DVA call and log it at a limited rate."""
+        self._write_fail_count += 1
+        self._last_write_exception = str(error)
+        if self._should_log_failure(self._write_fail_count):
+            logger.warning("CarMaker %s (count=%d): %s", what, self._write_fail_count, error)
 
     @staticmethod
     def _should_log_failure(count: int) -> bool:
         """Return ``True`` for the first failure and every 100th subsequent failure."""
         return count == 1 or count % 100 == 0
-
-    @staticmethod
-    def _safe_optional_obj_distance(data: Any) -> float | None:
-        """Parse optional ObjByLane values without conversion-fallback warning spam."""
-        if data is None:
-            return None
-        try:
-            return float(data)
-        except (TypeError, ValueError):
-            return None
 
     def _update_objbylane_availability_logging(
         self,
