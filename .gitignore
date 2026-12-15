@@ -58,6 +58,7 @@ telemetry_run_*.xlsx
 telemetry_run_*.csv
 *.xlsx
 *.csv
+*.csv.tmp
 *.log
 
 # Per-run telemetry directories created by RunManager.
