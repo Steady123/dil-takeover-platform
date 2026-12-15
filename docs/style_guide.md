@@ -99,4 +99,4 @@ Some texts use other spellings. Correct them when you edit the paragraph. Terms 
 - Files in `docs/` and `examples/` use ASCII characters only, in names and content: `->`, `>=`, `deg`, `+/-`. Draw diagrams with Mermaid.
 - Text files are UTF-8 without byte-order mark, with LF line endings.
 - `python tools/build_docs_handbook.py` renders the documents in `docs/` into one `docs/handbook.html`. The script does not join wrapped list items, so write each list item on one line.
-- Example profiles in `examples/` must load without errors. Add a test for a new one, as in `tests/config/test_run_profile_io.py`.
+- Example profiles in `examples/` must load without errors. `tests/config/test_example_profiles.py` checks every file there.

@@ -34,6 +34,7 @@ The tests follow the layers of the source code. Put a new test next to the tests
 | `tests/config/` | Loading and dumping profiles, scaling of cycle counts, study profiles |
 | `tests/cluster_ui/` | Content of `cluster_ui/index.html`, Raspberry Pi setup script |
 | `tests/tools/` | KPI computation, comparison of fault runs, plots |
+| `tests/docs/` | ASCII rule and relative links of the documentation |
 
 - Fixtures for the whole suite are in `tests/conftest.py`.
 - Helpers for several files of one folder are in `_<topic>_shared.py`. Import them by their full path: `from tests.domain._takeover_shared import _make_detector`.
