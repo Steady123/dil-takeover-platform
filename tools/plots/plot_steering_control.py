@@ -37,16 +37,6 @@ from tools.plots._loader import (  # noqa: E402
     load_telemetry,
 )
 
-_PID_DEBUG_COLUMNS = (
-    "dbg_error_angle", "dbg_p_term", "dbg_i_term",
-    "dbg_d_term_raw", "dbg_d_term", "dbg_d_fade",
-    "dbg_ff_vel_term", "dbg_ff_friction_term",
-    "dbg_raw_output", "dbg_clamped_output",
-    "dbg_integral_error", "dbg_is_saturated",
-    "dbg_rate_limited", "dbg_zero_cross_fired",
-    "dbg_cond_int_active",
-)
-
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(list(argv) if argv is not None else sys.argv[1:])
@@ -73,236 +63,14 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
 
-    has_debug = any(col in data["_present_columns"] for col in _PID_DEBUG_COLUMNS)
+    has_debug = any(col in data["_present_columns"] for col in _PID_DBG_FLOAT + _PID_DBG_INT)
     if not has_debug:
         print("WARNING: No PID dbg_* columns found.")
         print("Ensure AUTOMATED_DRIVING was active.")
         return 0
 
-    t = data["times"]
-    state_blocks = _compute_state_blocks(t, data["states"])
-    fault_active_blocks = _compute_fault_active_blocks(data)
+    fig = build_figure(data)
 
-    # --- 6 Panels with side column for phase portrait ---
-    fig = plt.figure(figsize=(18, 22))
-    gs = fig.add_gridspec(
-        6, 2,
-        height_ratios=[2, 2, 3, 2, 2, 2],
-        width_ratios=[3, 1],
-    )
-
-    ax_angle    = fig.add_subplot(gs[0, 0])
-    ax_vel      = fig.add_subplot(gs[1, 0], sharex=ax_angle)
-    ax_pid      = fig.add_subplot(gs[2, 0], sharex=ax_angle)
-    ax_dterm    = fig.add_subplot(gs[3, 0], sharex=ax_angle)
-    ax_integral = fig.add_subplot(gs[4, 0], sharex=ax_angle)
-    ax_pipeline = fig.add_subplot(gs[5, 0], sharex=ax_angle)
-
-    # Right column: phase portrait alongside Panel 1 (angle); others invisible
-    ax_phase = fig.add_subplot(gs[0, 1])
-    for _r in range(1, 6):
-        fig.add_subplot(gs[_r, 1]).set_visible(False)
-
-    axes = [ax_angle, ax_vel, ax_pid, ax_dterm, ax_integral, ax_pipeline]
-
-    # Hide x-tick labels on all time panels except the last
-    for ax in axes[:-1]:
-        plt.setp(ax.get_xticklabels(), visible=False)
-
-    if fig.canvas.manager is not None:
-        fig.canvas.manager.set_window_title('PidAngleController - Debug Analysis')
-
-    for ax in axes:
-        _apply_state_background(ax, state_blocks)
-        _apply_fault_active_spans(ax, fault_active_blocks)
-
-    # =============================================================
-    # Panel 1: steering angle tracking + PID error
-    # =============================================================
-    ax_angle.plot(t, data["sim_angles"], 'b--', label='Sim Effective Target', alpha=0.7, lw=1.5)
-    if _has_finite_nonzero_series(data["fault_original_target_deg"]):
-        ax_angle.plot(t, data["fault_original_target_deg"], color='#7f8c8d',
-                      lw=1.0, linestyle=':', alpha=0.8,
-                      label='Fault original target')
-    if _has_finite_nonzero_series(data["fault_faulty_target_deg"]):
-        ax_angle.plot(t, data["fault_faulty_target_deg"], color=FAULT_ACTIVE_COLOR,
-                      lw=1.4, linestyle=':', alpha=0.9,
-                      label='Faulty target')
-    ax_angle.plot(t, data["real_angles"], 'k-', label='Physical Wheel', lw=2)
-    ax_angle.axhline(0, color='gray', linewidth=0.5, linestyle='--')
-    ax_angle.set_ylabel('Angle (deg)', fontweight='bold')
-    ax_angle.legend(loc='upper left', fontsize=8)
-    ax_angle.grid(True, alpha=0.3)
-
-    ax_err = ax_angle.twinx()
-    ax_err.plot(t, data["dbg_error_angle"], color='red', lw=1, alpha=0.5,
-                label='Error (deg)')
-    ax_err.fill_between(t, data["dbg_error_angle"], alpha=0.06, color='red')
-    ax_err.set_ylabel('Error (deg)', color='red', fontweight='bold')
-    ax_err.legend(loc='upper right', fontsize=8)
-
-    # Phase portrait in the right side panel
-    _render_phase_portrait(ax_phase, t, data["dbg_error_angle"], data["states"])
-
-    # =============================================================
-    # Panel 2: wheel velocity + acceleration
-    # =============================================================
-    ax_vel.plot(t, data["sim_velocities"], 'b--', label='Effective Target Vel', alpha=0.7, lw=1.5)
-    ax_vel.plot(t, data["real_velocities"], color='darkorange', lw=2,
-                label='Wheel Vel (deg/s)')
-    ax_vel.axhline(0, color='gray', linewidth=0.5, linestyle='--')
-    ax_vel.set_ylabel('Velocity (deg/s)', fontweight='bold')
-    ax_vel.legend(loc='upper left', fontsize=8)
-    ax_vel.grid(True, alpha=0.3)
-
-    ax_accel = ax_vel.twinx()
-    ax_accel.plot(t, data["real_accels"], color='#9b59b6', lw=1, alpha=0.4,
-                  label='Wheel Accel (deg/s²)')
-    ax_accel.set_ylabel('Accel (deg/s²)', color='#9b59b6', fontweight='bold')
-    ax_accel.legend(loc='upper right', fontsize=8)
-
-    # =============================================================
-    # Panel 3: PID decomposition
-    # =============================================================
-    ax_pid.plot(t, data["dbg_p_term"], color='#2ecc71', lw=1.5,
-                label='P', alpha=0.9)
-    ax_pid.plot(t, data["dbg_i_term"], color='#e67e22', lw=1.5,
-                label='I', alpha=0.9)
-    ax_pid.plot(t, data["dbg_d_term"], color='#3498db', lw=1.5,
-                label='D (faded)', alpha=0.9)
-    ax_pid.plot(t, data["dbg_ff_vel_term"], color='#9b59b6', lw=1,
-                linestyle=':', label='FF_vel', alpha=0.7)
-    ax_pid.plot(t, data["dbg_ff_friction_term"], color='#e74c3c', lw=1,
-                linestyle=':', label='FF_friction', alpha=0.7)
-    ax_pid.plot(t, data["dbg_clamped_output"], color='black', lw=2.0,
-                label='raw strategy output (clamped)', alpha=0.85)
-    ax_pid.plot(t, data["torques"], color='#2c3e50', lw=1.4,
-                linestyle='--', label='final ffb_constant_force', alpha=0.9)
-    ax_pid.axhline(0, color='gray', linewidth=0.8, linestyle='--')
-    ax_pid.fill_between(t, data["dbg_p_term"], alpha=0.06, color='#2ecc71')
-    ax_pid.set_ylabel('FFB command/counts', fontweight='bold')
-    ax_pid.legend(loc='upper left', ncol=3, fontsize=8)
-    ax_pid.grid(True, alpha=0.3)
-
-    # =============================================================
-    # Panel 4: D-Term Detail (raw vs. faded + fade factor)
-    # =============================================================
-    ax_dterm.plot(t, data["dbg_d_term_raw"], color='lightcoral', lw=1.2,
-                  alpha=0.6, label='D_raw (before fade)')
-    ax_dterm.plot(t, data["dbg_d_term"], color='#3498db', lw=2,
-                  label='D (after fade)', alpha=0.9)
-    ax_dterm.axhline(0, color='gray', linewidth=0.5, linestyle='--')
-    ax_dterm.set_ylabel('D-Term (FFB counts)', fontweight='bold')
-    ax_dterm.legend(loc='upper left', fontsize=8)
-    ax_dterm.grid(True, alpha=0.3)
-
-    ax_fade = ax_dterm.twinx()
-    ax_fade.plot(t, data["dbg_d_fade"], color='#f39c12', lw=1.2,
-                 linestyle='--', label='d_fade (0-1)', alpha=0.7)
-    ax_fade.set_ylim(-0.05, 1.15)
-    ax_fade.set_ylabel('d_fade factor', color='#f39c12', fontweight='bold')
-    ax_fade.legend(loc='upper right', fontsize=8)
-
-    # =============================================================
-    # Panel 5: Integral-Zustand
-    # =============================================================
-    ax_integral.plot(t, data["dbg_integral_error"], color='#e67e22', lw=2,
-                     label='integral_error', alpha=0.9)
-    ax_integral.fill_between(t, data["dbg_integral_error"], alpha=0.08, color='#e67e22')
-    ax_integral.axhline(0, color='gray', linewidth=0.5, linestyle='--')
-    ax_integral.set_ylabel('Integral Error', color='#e67e22', fontweight='bold')
-    ax_integral.legend(loc='upper left', fontsize=8)
-    ax_integral.grid(True, alpha=0.3)
-
-    # Cond-Int active/inactive als gruene/rote Baender (beide Zustaende)
-    ci_active = _compute_bool_blocks(t, data["dbg_cond_int_active"])
-    ci_inactive = _compute_bool_blocks(
-        t, [not v for v in data["dbg_cond_int_active"]])
-    for t_start, t_end in ci_active:
-        ax_integral.axvspan(t_start, t_end, color='#2ecc71', alpha=0.06, lw=0)
-    for t_start, t_end in ci_inactive:
-        ax_integral.axvspan(t_start, t_end, color='#e74c3c', alpha=0.10, lw=0)
-
-    # Zero-Cross als vertikale Linien (ueber gesamte y-Range sichtbar)
-    zc_added = False
-    for i in range(len(t)):
-        if data["dbg_zero_cross_fired"][i]:
-            label = 'Zero-Cross Reset' if not zc_added else None
-            ax_integral.axvline(
-                t[i], color='red', lw=1, linestyle=':', alpha=0.7, label=label,
-            )
-            zc_added = True
-
-    # Legende (dummy patches fuer die Baender)
-    from matplotlib.patches import Patch as _IntPatch
-    int_handles, int_labels = ax_integral.get_legend_handles_labels()
-    int_handles.extend([
-        _IntPatch(color='#2ecc71', alpha=0.2, label='cond_int active'),
-        _IntPatch(color='#e74c3c', alpha=0.3, label='cond_int off'),
-    ])
-    int_labels.extend(['cond_int active', 'cond_int off'])
-    ax_integral.legend(handles=int_handles, labels=int_labels,
-                       loc='upper left', fontsize=8)
-
-    # =============================================================
-    # Panel 6: Output Pipeline (raw -> clamped)
-    # =============================================================
-    ax_pipeline.plot(t, data["dbg_raw_output"], color='lightcoral', lw=1,
-                     alpha=0.5, label='raw strategy output')
-    ax_pipeline.plot(t, data["dbg_clamped_output"], color='black', lw=2,
-                     label='strategy output after clamp', alpha=0.9)
-    ax_pipeline.plot(t, data["torques"], color='#2c3e50', lw=1.5,
-                     linestyle='--', label='final ffb_constant_force', alpha=0.9)
-    ax_pipeline.axhline(0, color='gray', linewidth=0.8, linestyle='--')
-    ax_pipeline.set_ylabel('FFB command/counts', fontweight='bold')
-    ax_pipeline.set_xlabel('Time (s)', fontweight='bold')
-    ax_pipeline.legend(loc='upper left', fontsize=8)
-    ax_pipeline.grid(True, alpha=0.3)
-
-    # Rate-Limit Phasen hervorheben
-    rl_blocks = _compute_bool_blocks(t, data["dbg_rate_limited"])
-    for t_start, t_end in rl_blocks:
-        ax_pipeline.axvspan(t_start, t_end, color='#e74c3c', alpha=0.15)
-
-    # Saturation Phasen hervorheben
-    sat_blocks = _compute_bool_blocks(t, data["dbg_is_saturated"])
-    for t_start, t_end in sat_blocks:
-        ax_pipeline.axvspan(t_start, t_end, color='#f39c12', alpha=0.12)
-    for t_start, t_end in _compute_bool_blocks(t, data["blend_is_blending"]):
-        ax_pipeline.axvspan(t_start, t_end, color='#3498db', alpha=0.10)
-
-    # =============================================================
-    # Parameter-Textbox
-    # =============================================================
-    param_text = _extract_stats(data)
-    if param_text:
-        fig.text(
-            0.96, 0.55, param_text,
-            transform=fig.transFigure,
-            fontsize=7, fontfamily='monospace',
-            verticalalignment='center', horizontalalignment='right',
-            bbox=dict(boxstyle='round,pad=0.5', facecolor='#f0f0f0',
-                      edgecolor='#cccccc', alpha=0.9),
-        )
-
-    # =============================================================
-    # Global Legend
-    # =============================================================
-    legend_patches = [
-        Patch(color=c, alpha=0.4, label=s)
-        for s, c in STATE_COLORS.items() if s not in INACTIVE_STATES
-    ]
-    legend_patches.append(Patch(color='#f39c12', alpha=0.2, label='SATURATED'))
-    legend_patches.append(Patch(color='#e74c3c', alpha=0.2, label='RATE_LIMITED'))
-    legend_patches.append(Patch(color='#e74c3c', alpha=0.1, label='COND_INT off'))
-    legend_patches.append(Patch(color='#3498db', alpha=0.1, label='BLENDING'))
-    if fault_active_blocks:
-        legend_patches.append(Patch(color=FAULT_ACTIVE_COLOR, alpha=0.25, label=FAULT_ACTIVE_LABEL))
-    _apply_standard_figure_layout(
-        fig,
-        title='PidAngleController - Controller Analysis',
-        legend_handles=legend_patches,
-    )
     if args.out is not None:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         fig.savefig(args.out, dpi=120)
@@ -329,6 +97,247 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
         help="Save the figure as PNG instead of opening an interactive window.",
     )
     return parser.parse_args(argv)
+
+
+# =================================================================
+# Figure builder
+# =================================================================
+
+def build_figure(data: dict) -> plt.Figure:
+    """Return the figure with six time panels and the phase portrait. Needs at least one row."""
+    state_blocks = _compute_state_blocks(data["times"], data["states"])
+    fault_active_blocks = _compute_fault_active_blocks(data)
+
+    fig = plt.figure(figsize=(18, 22))
+    if fig.canvas.manager is not None:
+        fig.canvas.manager.set_window_title('PidAngleController - Debug Analysis')
+    gs = fig.add_gridspec(
+        6, 2,
+        height_ratios=[2, 2, 3, 2, 2, 2],
+        width_ratios=[3, 1],
+    )
+
+    ax_angle    = fig.add_subplot(gs[0, 0])
+    ax_vel      = fig.add_subplot(gs[1, 0], sharex=ax_angle)
+    ax_pid      = fig.add_subplot(gs[2, 0], sharex=ax_angle)
+    ax_dterm    = fig.add_subplot(gs[3, 0], sharex=ax_angle)
+    ax_integral = fig.add_subplot(gs[4, 0], sharex=ax_angle)
+    ax_pipeline = fig.add_subplot(gs[5, 0], sharex=ax_angle)
+    # Right column: only the phase portrait next to the angle panel.
+    ax_phase    = fig.add_subplot(gs[0, 1])
+
+    time_axes = [ax_angle, ax_vel, ax_pid, ax_dterm, ax_integral, ax_pipeline]
+    for ax in time_axes:
+        _apply_state_background(ax, state_blocks)
+        _apply_fault_active_spans(ax, fault_active_blocks)
+    # Only the bottom time panel shows x-tick labels.
+    for ax in time_axes[:-1]:
+        plt.setp(ax.get_xticklabels(), visible=False)
+
+    _panel_angle(ax_angle, data)
+    _panel_phase_portrait(ax_phase, data)
+    _panel_velocity(ax_vel, data)
+    _panel_pid_terms(ax_pid, data)
+    _panel_d_term(ax_dterm, data)
+    _panel_integral(ax_integral, data)
+    _panel_pipeline(ax_pipeline, data)
+
+    fig.text(
+        0.96, 0.55, _extract_stats(data),
+        transform=fig.transFigure,
+        fontsize=7, fontfamily='monospace',
+        verticalalignment='center', horizontalalignment='right',
+        bbox=dict(boxstyle='round,pad=0.5', facecolor='#f0f0f0',
+                  edgecolor='#cccccc', alpha=0.9),
+    )
+
+    legend_patches = [
+        Patch(color=c, alpha=0.4, label=s)
+        for s, c in STATE_COLORS.items() if s not in INACTIVE_STATES
+    ]
+    legend_patches.append(Patch(color='#f39c12', alpha=0.2, label='SATURATED'))
+    legend_patches.append(Patch(color='#e74c3c', alpha=0.2, label='RATE_LIMITED'))
+    legend_patches.append(Patch(color='#e74c3c', alpha=0.1, label='COND_INT off'))
+    legend_patches.append(Patch(color='#3498db', alpha=0.1, label='BLENDING'))
+    if fault_active_blocks:
+        legend_patches.append(Patch(color=FAULT_ACTIVE_COLOR, alpha=0.25, label=FAULT_ACTIVE_LABEL))
+    _apply_standard_figure_layout(
+        fig,
+        title='PidAngleController - Controller Analysis',
+        legend_handles=legend_patches,
+    )
+    return fig
+
+
+# =================================================================
+# Panels
+# =================================================================
+
+def _panel_angle(ax, data: dict) -> None:
+    """Steering-angle tracking, with the controller error on the right axis."""
+    t = data["times"]
+    ax.plot(t, data["sim_angles"], 'b--', label='Sim Effective Target', alpha=0.7, lw=1.5)
+    if _has_finite_nonzero_series(data["fault_original_target_deg"]):
+        ax.plot(t, data["fault_original_target_deg"], color='#7f8c8d',
+                lw=1.0, linestyle=':', alpha=0.8, label='Fault original target')
+    if _has_finite_nonzero_series(data["fault_faulty_target_deg"]):
+        ax.plot(t, data["fault_faulty_target_deg"], color=FAULT_ACTIVE_COLOR,
+                lw=1.4, linestyle=':', alpha=0.9, label='Faulty target')
+    ax.plot(t, data["real_angles"], 'k-', label='Physical Wheel', lw=2)
+    ax.axhline(0, color='gray', linewidth=0.5, linestyle='--')
+    ax.set_ylabel('Angle (deg)', fontweight='bold')
+    ax.legend(loc='upper left', fontsize=8)
+    ax.grid(True, alpha=0.3)
+
+    ax_err = ax.twinx()
+    ax_err.plot(t, data["dbg_error_angle"], color='red', lw=1, alpha=0.5,
+                label='Error (deg)')
+    ax_err.fill_between(t, data["dbg_error_angle"], alpha=0.06, color='red')
+    ax_err.set_ylabel('Error (deg)', color='red', fontweight='bold')
+    ax_err.legend(loc='upper right', fontsize=8)
+
+
+def _panel_phase_portrait(ax, data: dict) -> None:
+    """Error versus error rate, from the AUTOMATED_DRIVING rows if there are enough."""
+    times, errors = data["times"], data["dbg_error_angle"]
+    if len(times) < 3:
+        ax.set_visible(False)
+        return
+
+    auto_rows = [
+        (t, e) for t, e, state in zip(times, errors, data["states"])
+        if state == "AUTOMATED_DRIVING"
+    ]
+    if len(auto_rows) >= 3:
+        times, errors = zip(*auto_rows)
+
+    # Density scatter instead of a connected line: with thousands of
+    # noisy samples a line collapses into unreadable spaghetti, while
+    # translucent dots reveal where the error/error-rate mass sits.
+    ax.scatter(errors, _compute_error_dot(times, errors), s=3, color='#444', alpha=0.18,
+               edgecolors='none', rasterized=True)
+    ax.axhline(0, color='gray', linewidth=0.5, linestyle='--')
+    ax.axvline(0, color='gray', linewidth=0.5, linestyle='--')
+    ax.set_xlabel('err (deg)', fontsize=8)
+    ax.set_ylabel('deg/dt (deg/s)', fontsize=8)
+    ax.set_title('Phase portrait (AUTO frames)', fontsize=9)
+    ax.tick_params(axis='both', labelsize=7)
+    ax.grid(True, alpha=0.3)
+
+
+def _panel_velocity(ax, data: dict) -> None:
+    """Target and wheel velocity, with the wheel acceleration on the right axis."""
+    t = data["times"]
+    ax.plot(t, data["sim_velocities"], 'b--', label='Effective Target Vel', alpha=0.7, lw=1.5)
+    ax.plot(t, data["real_velocities"], color='darkorange', lw=2,
+            label='Wheel Vel (deg/s)')
+    ax.axhline(0, color='gray', linewidth=0.5, linestyle='--')
+    ax.set_ylabel('Velocity (deg/s)', fontweight='bold')
+    ax.legend(loc='upper left', fontsize=8)
+    ax.grid(True, alpha=0.3)
+
+    ax_accel = ax.twinx()
+    ax_accel.plot(t, data["real_accels"], color='#9b59b6', lw=1, alpha=0.4,
+                  label='Wheel Accel (deg/s²)')
+    ax_accel.set_ylabel('Accel (deg/s²)', color='#9b59b6', fontweight='bold')
+    ax_accel.legend(loc='upper right', fontsize=8)
+
+
+def _panel_pid_terms(ax, data: dict) -> None:
+    """P, I, D and feed-forward terms with the resulting command."""
+    t = data["times"]
+    ax.plot(t, data["dbg_p_term"], color='#2ecc71', lw=1.5, label='P', alpha=0.9)
+    ax.plot(t, data["dbg_i_term"], color='#e67e22', lw=1.5, label='I', alpha=0.9)
+    ax.plot(t, data["dbg_d_term"], color='#3498db', lw=1.5, label='D (faded)', alpha=0.9)
+    ax.plot(t, data["dbg_ff_vel_term"], color='#9b59b6', lw=1,
+            linestyle=':', label='FF_vel', alpha=0.7)
+    ax.plot(t, data["dbg_ff_friction_term"], color='#e74c3c', lw=1,
+            linestyle=':', label='FF_friction', alpha=0.7)
+    ax.plot(t, data["dbg_clamped_output"], color='black', lw=2.0,
+            label='raw strategy output (clamped)', alpha=0.85)
+    ax.plot(t, data["torques"], color='#2c3e50', lw=1.4,
+            linestyle='--', label='final ffb_constant_force', alpha=0.9)
+    ax.axhline(0, color='gray', linewidth=0.8, linestyle='--')
+    ax.fill_between(t, data["dbg_p_term"], alpha=0.06, color='#2ecc71')
+    ax.set_ylabel('FFB command/counts', fontweight='bold')
+    ax.legend(loc='upper left', ncol=3, fontsize=8)
+    ax.grid(True, alpha=0.3)
+
+
+def _panel_d_term(ax, data: dict) -> None:
+    """D term before and after fading, with the fade factor on the right axis."""
+    t = data["times"]
+    ax.plot(t, data["dbg_d_term_raw"], color='lightcoral', lw=1.2,
+            alpha=0.6, label='D_raw (before fade)')
+    ax.plot(t, data["dbg_d_term"], color='#3498db', lw=2,
+            label='D (after fade)', alpha=0.9)
+    ax.axhline(0, color='gray', linewidth=0.5, linestyle='--')
+    ax.set_ylabel('D-Term (FFB counts)', fontweight='bold')
+    ax.legend(loc='upper left', fontsize=8)
+    ax.grid(True, alpha=0.3)
+
+    ax_fade = ax.twinx()
+    ax_fade.plot(t, data["dbg_d_fade"], color='#f39c12', lw=1.2,
+                 linestyle='--', label='d_fade (0-1)', alpha=0.7)
+    ax_fade.set_ylim(-0.05, 1.15)
+    ax_fade.set_ylabel('d_fade factor', color='#f39c12', fontweight='bold')
+    ax_fade.legend(loc='upper right', fontsize=8)
+
+
+def _panel_integral(ax, data: dict) -> None:
+    """Integral error with the conditional-integration state and zero-cross resets."""
+    t = data["times"]
+    ax.plot(t, data["dbg_integral_error"], color='#e67e22', lw=2,
+            label='integral_error', alpha=0.9)
+    ax.fill_between(t, data["dbg_integral_error"], alpha=0.08, color='#e67e22')
+    ax.axhline(0, color='gray', linewidth=0.5, linestyle='--')
+    ax.set_ylabel('Integral Error', color='#e67e22', fontweight='bold')
+    ax.grid(True, alpha=0.3)
+
+    # Green/red bands: conditional integration active/off.
+    cond_int_active = data["dbg_cond_int_active"]
+    for t_start, t_end in _compute_bool_blocks(t, cond_int_active):
+        ax.axvspan(t_start, t_end, color='#2ecc71', alpha=0.06, lw=0)
+    for t_start, t_end in _compute_bool_blocks(t, [not v for v in cond_int_active]):
+        ax.axvspan(t_start, t_end, color='#e74c3c', alpha=0.10, lw=0)
+
+    # Vertical lines stay visible over the whole y range. Only the first one gets a legend entry.
+    label = 'Zero-Cross Reset'
+    for t_i, fired in zip(t, data["dbg_zero_cross_fired"]):
+        if fired:
+            ax.axvline(t_i, color='red', lw=1, linestyle=':', alpha=0.7, label=label)
+            label = None
+
+    # The bands carry no label; add matching patches to the legend.
+    handles, _ = ax.get_legend_handles_labels()
+    handles.append(Patch(color='#2ecc71', alpha=0.2, label='cond_int active'))
+    handles.append(Patch(color='#e74c3c', alpha=0.3, label='cond_int off'))
+    ax.legend(handles=handles, loc='upper left', fontsize=8)
+
+
+def _panel_pipeline(ax, data: dict) -> None:
+    """Controller output before and after the clamp, and the final command."""
+    t = data["times"]
+    ax.plot(t, data["dbg_raw_output"], color='lightcoral', lw=1,
+            alpha=0.5, label='raw strategy output')
+    ax.plot(t, data["dbg_clamped_output"], color='black', lw=2,
+            label='strategy output after clamp', alpha=0.9)
+    ax.plot(t, data["torques"], color='#2c3e50', lw=1.5,
+            linestyle='--', label='final ffb_constant_force', alpha=0.9)
+    ax.axhline(0, color='gray', linewidth=0.8, linestyle='--')
+    ax.set_ylabel('FFB command/counts', fontweight='bold')
+    ax.set_xlabel('Time (s)', fontweight='bold')
+    ax.legend(loc='upper left', fontsize=8)
+    ax.grid(True, alpha=0.3)
+
+    # Bands for rate limit, saturation and blending; the figure legend explains the colours.
+    for key, color, alpha in (
+        ("dbg_rate_limited", '#e74c3c', 0.15),
+        ("dbg_is_saturated", '#f39c12', 0.12),
+        ("blend_is_blending", '#3498db', 0.10),
+    ):
+        for t_start, t_end in _compute_bool_blocks(t, data[key]):
+            ax.axvspan(t_start, t_end, color=color, alpha=alpha)
 
 
 # =================================================================
@@ -383,11 +392,11 @@ def _read_csv(filepath: str) -> dict | None:
 
 
 # =================================================================
-# Statistik-Extraktion
+# Statistics
 # =================================================================
 
 def _extract_stats(data: dict) -> str:
-    """Extrahiert Regler-Statistiken aus den geloggten Werten."""
+    """Return the text box with controller statistics from the logged values."""
     errors = [v for v in data["dbg_error_angle"] if v != 0.0]
     p_vals = [v for v in data["dbg_p_term"] if v != 0.0]
     i_vals = data["dbg_integral_error"]
@@ -434,14 +443,6 @@ def _extract_stats(data: dict) -> str:
 # Helpers
 # =================================================================
 
-# Local _compute_state_blocks/_compute_bool_blocks/_apply_state_background/
-# _safe_float now live in tools.plots._common (imported at module top).
-
-
-# =================================================================
-# Phase-portrait inset (error vs. error_dot)
-# =================================================================
-
 def _moving_average(values: list, window: int = 3) -> list:
     """Small moving-average smoother used to de-noise finite differences."""
     if window <= 1 or len(values) < window:
@@ -466,129 +467,6 @@ def _compute_error_dot(times: list, errors: list) -> list:
         dt = times[i] - times[i - 1]
         raw.append((errors[i] - errors[i - 1]) / dt if dt > 0 else 0.0)
     return _moving_average(raw, window=3)
-
-
-def _render_phase_portrait(ax, times: list, errors: list,
-                           states: list) -> None:
-    """Render error versus error-rate phase portrait for AUTO samples."""
-    if len(times) < 3 or len(errors) < 3:
-        ax.set_visible(False)
-        return
-
-    auto_t: list = []
-    auto_e: list = []
-    for t_i, e_i, s_i in zip(times, errors, states):
-        if s_i == "AUTOMATED_DRIVING":
-            auto_t.append(t_i)
-            auto_e.append(e_i)
-
-    if len(auto_t) < 3:
-        auto_t, auto_e = list(times), list(errors)
-        if len(auto_t) < 3:
-            ax.set_visible(False)
-            return
-
-    de_dt = _compute_error_dot(auto_t, auto_e)
-
-    # Density scatter instead of a connected line: with thousands of
-    # noisy samples a line collapses into unreadable spaghetti, while
-    # translucent dots reveal where the error/error-rate mass sits.
-    ax.scatter(auto_e, de_dt, s=3, color='#444', alpha=0.18,
-               edgecolors='none', rasterized=True)
-    ax.axhline(0, color='gray', linewidth=0.5, linestyle='--')
-    ax.axvline(0, color='gray', linewidth=0.5, linestyle='--')
-    ax.set_xlabel('err (deg)', fontsize=8)
-    ax.set_ylabel('deg/dt (deg/s)', fontsize=8)
-    ax.set_title('Phase portrait (AUTO frames)', fontsize=9)
-    ax.tick_params(axis='both', labelsize=7)
-    ax.grid(True, alpha=0.3)
-
-
-# =================================================================
-# Saturation summary panel (badge + thin boolean strip)
-# =================================================================
-
-def _saturation_badge_color(percent: float) -> str:
-    """Ampel-Farbe fuer einen Saturations-/Rate-Limit-Prozentsatz."""
-    if percent < 5.0:
-        return '#2ecc71'   # green -- healthy
-    if percent < 20.0:
-        return '#f39c12'   # amber -- watch
-    return '#e74c3c'       # red   -- under-tuned
-
-
-def _render_saturation_summary(ax, times: list,
-                               sat_flags: list, rl_flags: list) -> None:
-    """Render Panel 7 as a %-badge summary plus a thin boolean strip."""
-    total = len(times)
-    sat_count = sum(sat_flags)
-    rl_count = sum(rl_flags)
-    sat_pct = (100.0 * sat_count / total) if total else 0.0
-    rl_pct = (100.0 * rl_count / total) if total else 0.0
-
-    ax.set_xlim(times[0] if times else 0.0, times[-1] if times else 1.0)
-    ax.set_ylim(-0.05, 1.30)
-    ax.set_yticks([])
-    ax.set_ylabel('Saturation', fontweight='bold')
-    ax.set_xlabel('Time (s)', fontweight='bold', fontsize=12)
-    ax.grid(True, axis='x', alpha=0.3)
-
-    # Boolean strip along the bottom 25 % of the panel so the "where" is
-    # still inspectable. Each flag lives in its own horizontal lane.
-    def _draw_flag_blocks(flags, ymin, ymax, color):
-        block_start = None
-        for i, flag in enumerate(flags):
-            if flag and block_start is None:
-                block_start = i
-            elif not flag and block_start is not None:
-                ax.axvspan(
-                    times[block_start], times[i],
-                    ymin=ymin, ymax=ymax,
-                    color=color, alpha=0.9, lw=0,
-                )
-                block_start = None
-
-        if block_start is not None:
-            ax.axvspan(
-                times[block_start], times[len(flags) - 1],
-                ymin=ymin, ymax=ymax,
-                color=color, alpha=0.9, lw=0,
-            )
-
-    if times:
-        _draw_flag_blocks(sat_flags, 0.00, 0.12, '#f39c12')
-        _draw_flag_blocks(rl_flags, 0.13, 0.25, '#e74c3c')
-    ax.text(0.01, 0.05, 'sat', transform=ax.transAxes,
-            fontsize=7, color='#7a5200', va='bottom')
-    ax.text(0.01, 0.18, 'r-lim', transform=ax.transAxes,
-            fontsize=7, color='#7a1b1b', va='bottom')
-
-    # Badges (large, monospace, colour-coded).
-    sat_color = _saturation_badge_color(sat_pct)
-    rl_color = _saturation_badge_color(rl_pct)
-    ax.text(
-        0.25, 0.70, f'Saturated\n{sat_pct:5.1f} %',
-        transform=ax.transAxes, fontsize=13, fontfamily='monospace',
-        ha='center', va='center', fontweight='bold',
-        bbox=dict(boxstyle='round,pad=0.5', facecolor=sat_color,
-                  edgecolor='#333333', alpha=0.85),
-    )
-    ax.text(
-        0.60, 0.70, f'Rate-Limited\n{rl_pct:5.1f} %',
-        transform=ax.transAxes, fontsize=13, fontfamily='monospace',
-        ha='center', va='center', fontweight='bold',
-        bbox=dict(boxstyle='round,pad=0.5', facecolor=rl_color,
-                  edgecolor='#333333', alpha=0.85),
-    )
-    ax.text(
-        0.88, 0.70,
-        'green <5 %\namber <20 %\nred >=20 %',
-        transform=ax.transAxes, fontsize=6, fontfamily='monospace',
-        ha='center', va='center',
-        bbox=dict(boxstyle='round,pad=0.3', facecolor='#f0f0f0',
-                  edgecolor='#cccccc', alpha=0.8),
-    )
-
 
 
 if __name__ == "__main__":
