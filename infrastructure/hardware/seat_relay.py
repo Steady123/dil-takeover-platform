@@ -76,12 +76,6 @@ class SeatRelay:
         """Store configuration; serial port is opened in :meth:`connect`."""
         self._config = config
         self._ser: object | None = None
-        self._connected = False
-
-    @property
-    def connected(self) -> bool:
-        """Return whether the relay board is connected and ready."""
-        return self._connected
 
     def connect(self) -> None:
         """Open the serial port and ensure all relays are OFF.
@@ -131,7 +125,6 @@ class SeatRelay:
         except SeatRelayError:
             self._close_port()
             raise
-        self._connected = True
         logger.info("SeatRelay: connected successfully (USB-RELAY04, port=%s)", port)
 
     def set_channels(self, channels_on: list[int]) -> None:
@@ -166,15 +159,10 @@ class SeatRelay:
             except Exception:  # noqa: BLE001 – best effort
                 pass
             self._close_port()
-        self._connected = False
 
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
-
-    def _build_on_mask(self) -> int:
-        """Build the active-low command byte for the configured channels."""
-        return build_command_mask(sorted(set(self._config.channels)))
 
     def _write_state(self, byte_value: int) -> None:
         """Write a single command byte to the relay board.
@@ -201,4 +189,3 @@ class SeatRelay:
             except Exception:  # noqa: BLE001 – best effort
                 pass
             self._ser = None
-        self._connected = False

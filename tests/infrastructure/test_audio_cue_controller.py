@@ -8,16 +8,14 @@ from infrastructure.audio.audio_cue_controller import AudioCueController
 
 class _FakeBackend:
     def __init__(self) -> None:
-        self.preloaded: list[str] = []
-        self.assets: dict[str, object] = {}
+        self.files: dict[str, str] = {}
         self.played: list[str] = []
         self.max_durations_s: list[float] = []
 
-    def preload(self, key: str, asset) -> None:  # noqa: ANN001
-        self.preloaded.append(key)
-        self.assets[key] = asset
+    def preload(self, key: str, file_path: str) -> None:
+        self.files[key] = file_path
 
-    def play(self, key: str, asset, volume: float, *, max_duration_s: float = 0.0) -> None:  # noqa: ANN001
+    def play(self, key: str, volume: float, *, max_duration_s: float = 0.0) -> None:
         self.played.append(key)
         self.max_durations_s.append(max_duration_s)
 
@@ -43,7 +41,7 @@ def _make_config() -> AudioCuesConfig:
 def test_indicator_is_cadence_gated(monkeypatch) -> None:
     fake = _FakeBackend()
     monkeypatch.setattr(
-        "infrastructure.audio.audio_cue_controller.create_backend",
+        "infrastructure.audio.audio_cue_controller.PygameMixerBackend",
         lambda sample_rate_hz: fake,
     )
     ctrl = AudioCueController(_make_config())
@@ -61,7 +59,7 @@ def test_indicator_is_cadence_gated(monkeypatch) -> None:
 def test_fault_warning_triggers_once_on_rising_edge(monkeypatch) -> None:
     fake = _FakeBackend()
     monkeypatch.setattr(
-        "infrastructure.audio.audio_cue_controller.create_backend",
+        "infrastructure.audio.audio_cue_controller.PygameMixerBackend",
         lambda sample_rate_hz: fake,
     )
     cfg = _make_config()
@@ -75,24 +73,25 @@ def test_fault_warning_triggers_once_on_rising_edge(monkeypatch) -> None:
     assert fake.played == ["fault_warning"]
 
 
-def test_default_bundled_mp3_assets_are_preloaded(monkeypatch) -> None:
+def test_default_bundled_mp3_files_are_preloaded(monkeypatch) -> None:
     fake = _FakeBackend()
     monkeypatch.setattr(
-        "infrastructure.audio.audio_cue_controller.create_backend",
+        "infrastructure.audio.audio_cue_controller.PygameMixerBackend",
         lambda sample_rate_hz: fake,
     )
     ctrl = AudioCueController(_make_config())
     ctrl.connect()
 
-    assert sorted(fake.preloaded) == ["fault_warning", "indicator"]
-    assert Path(fake.assets["indicator"].file_path).name == "indicator_tick.mp3"
-    assert Path(fake.assets["fault_warning"].file_path).name == "fault_warning.mp3"
+    assert sorted(fake.files) == ["fault_warning", "indicator"]
+    assert Path(fake.files["indicator"]).name == "indicator_tick.mp3"
+    assert Path(fake.files["fault_warning"]).name == "fault_warning.mp3"
+    assert all(Path(file_path).is_file() for file_path in fake.files.values())
 
 
 def test_fault_warning_cooldown_blocks_fast_retrigger(monkeypatch) -> None:
     fake = _FakeBackend()
     monkeypatch.setattr(
-        "infrastructure.audio.audio_cue_controller.create_backend",
+        "infrastructure.audio.audio_cue_controller.PygameMixerBackend",
         lambda sample_rate_hz: fake,
     )
     cfg = _make_config()
@@ -115,7 +114,7 @@ def test_fault_warning_cooldown_blocks_fast_retrigger(monkeypatch) -> None:
 def test_fault_warning_forwards_max_duration(monkeypatch) -> None:
     fake = _FakeBackend()
     monkeypatch.setattr(
-        "infrastructure.audio.audio_cue_controller.create_backend",
+        "infrastructure.audio.audio_cue_controller.PygameMixerBackend",
         lambda sample_rate_hz: fake,
     )
     cfg = _make_config()

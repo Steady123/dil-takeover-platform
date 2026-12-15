@@ -34,7 +34,6 @@ class LoopTimer:
         )
 
         self._next_deadline: float = 0.0
-        self._loop_start: float = 0.0
         self._prev_start: float = 0.0
         self._measured_dt: float = self._target_dt
         self._started: bool = False
@@ -90,7 +89,6 @@ class LoopTimer:
             self._measured_dt = now - self._prev_start
 
         self._prev_start = now
-        self._loop_start = now
 
     def tick_end(self) -> None:
         """Wait until the next deadline and count late wake-ups.
@@ -123,6 +121,8 @@ class LoopTimer:
         if remaining > 0:
             time.sleep(remaining)
 
+        # time.sleep() wakes up too late on Windows. Without the busy-wait (2 ms by default) the
+        # 100 Hz loop ran about 4 % slow and missed 998 of 1,000 deadlines instead of 5 (one PC).
         while time.perf_counter() < target_time:
             pass
         return time.perf_counter()

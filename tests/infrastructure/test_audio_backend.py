@@ -4,7 +4,6 @@ import sys
 from types import SimpleNamespace
 
 from infrastructure.audio.backends import PygameMixerBackend
-from infrastructure.audio.cues import AudioCueAsset
 
 
 class _FakeSound:
@@ -39,7 +38,11 @@ def test_pygame_backend_uses_timed_playback(monkeypatch) -> None:
     monkeypatch.setitem(sys.modules, "pygame", fake_pygame)
     backend = PygameMixerBackend(sample_rate_hz=48_000)
 
-    backend.play("fault_warning", AudioCueAsset(file_path="fault_warning.mp3"), 0.7, max_duration_s=1.25)
+    backend.preload("fault_warning", "fault_warning.mp3")
+    backend.play("fault_warning", 0.7, max_duration_s=1.25)
 
     assert sound.volume == 0.7
+    assert sound.play_maxtimes == [1250]
+
+    backend.play("not_preloaded", 0.5)
     assert sound.play_maxtimes == [1250]

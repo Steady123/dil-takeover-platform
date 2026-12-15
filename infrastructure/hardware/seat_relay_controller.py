@@ -2,13 +2,9 @@
 
 from __future__ import annotations
 
-import logging
-
 from config.run_profile.fault_injection_config import SeatRelayVibrationConfig
 from core.enums import SystemState
 from infrastructure.hardware.seat_relay import SeatRelay, SeatRelayError
-
-logger = logging.getLogger(__name__)
 
 
 class SeatRelayController:
@@ -116,17 +112,6 @@ class SeatRelayController:
             if self._timer_s >= self._config.pulse_duration_s:
                 self._deactivate()
                 self._phase = self._DONE
-
-    def reset(self) -> None:
-        """Reset the state machine (e.g. on run-segment boundary)."""
-        if self._phase == self._ON and self._relay is not None:
-            try:
-                self._relay.all_off()
-            except SeatRelayError as e:
-                logger.warning("SeatRelayController: best-effort OFF during reset failed: %s", e)
-        self._phase = self._IDLE
-        self._timer_s = 0.0
-        self._prev_fault_active = False
 
     def shutdown(self) -> None:
         """Turn relays OFF and close the serial port."""

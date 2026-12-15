@@ -12,32 +12,9 @@ class SDL2Input:
     """Read every digital and analog input of an SDL2 joystick device."""
 
     def __init__(self, context: SDL2Context):
-        """Cache the device capabilities (axis, button, hat counts) of the joystick."""
+        """Cache the number of buttons of the joystick (avoids a C call per cycle)."""
         self._context = context
-
-        # Cache device capabilities (avoids repeated C calls).
-        self._num_axes = sdl2.SDL_JoystickNumAxes(context.joystick)
         self._num_buttons = sdl2.SDL_JoystickNumButtons(context.joystick)
-        self._num_hats = sdl2.SDL_JoystickNumHats(context.joystick)
-
-    # =================================================================
-    # Device Info
-    # =================================================================
-
-    @property
-    def num_axes(self) -> int:
-        """Number of joystick axes."""
-        return self._num_axes
-
-    @property
-    def num_buttons(self) -> int:
-        """Number of joystick buttons."""
-        return self._num_buttons
-
-    @property
-    def num_hats(self) -> int:
-        """Number of joystick hat switches (D-pads)."""
-        return self._num_hats
 
     # =================================================================
     # Event Pump
@@ -54,10 +31,6 @@ class SDL2Input:
     def read_axis(self, axis_index: int) -> int:
         """Returns the raw axis integer (-32768 to 32767). Call poll() first."""
         return sdl2.SDL_JoystickGetAxis(self._context.joystick, axis_index)
-
-    def read_button(self, button_index: int) -> bool:
-        """Returns True if the button is currently pressed. Call poll() first."""
-        return bool(sdl2.SDL_JoystickGetButton(self._context.joystick, button_index))
 
     def read_hat(self, hat_index: int = 0) -> tuple[int, int]:
         """Returns the hat/D-pad state as (x, y) tuple."""

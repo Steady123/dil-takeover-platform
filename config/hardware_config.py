@@ -64,9 +64,6 @@ class HardwareConfig:
     ACCELERATOR_AXIS = _PEDAL_SETUP.accelerator_axis
     BRAKE_AXIS = _PEDAL_SETUP.brake_axis
     CLUTCH_AXIS = -1                    # -1 = not present
-    HANDBRAKE_AXIS = -1
-    SHIFTER_1_AXIS = -1
-    SHIFTER_2_AXIS = -1
     PEDAL_AXIS_INVERTED = _PEDAL_SETUP.pedal_axis_inverted
     PEDAL_DEADZONE = 0.02               # 2% deadzone (filter noise)
 

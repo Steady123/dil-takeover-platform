@@ -14,30 +14,6 @@ class SDL2Wrapper:
         self._effects = SDL2Effects(self._context) if require_haptic else None
 
     # =================================================================
-    # Device Info (delegated to SDL2Input)
-    # =================================================================
-
-    @property
-    def num_axes(self) -> int:
-        """Number of joystick axes (delegated to :class:`SDL2Input`)."""
-        return self._input.num_axes
-
-    @property
-    def num_buttons(self) -> int:
-        """Number of joystick buttons (delegated to :class:`SDL2Input`)."""
-        return self._input.num_buttons
-
-    @property
-    def num_hats(self) -> int:
-        """Number of joystick hat switches (delegated to :class:`SDL2Input`)."""
-        return self._input.num_hats
-
-    @property
-    def has_haptic(self) -> bool:
-        """True if this wrapper was built with FFB/haptic support."""
-        return self._effects is not None
-
-    # =================================================================
     # Input Reading (delegated to SDL2Input)
     # =================================================================
 
@@ -48,10 +24,6 @@ class SDL2Wrapper:
     def read_axis(self, axis_index: int) -> int:
         """Returns the raw axis integer (-32768 to 32767). Call poll() first."""
         return self._input.read_axis(axis_index)
-
-    def read_button(self, button_index: int) -> bool:
-        """Returns True if the button is currently pressed. Call poll() first."""
-        return self._input.read_button(button_index)
 
     def read_hat(self, hat_index: int = 0) -> tuple[int, int]:
         """Returns the hat/D-pad state as (x, y) tuple. Call poll() first."""
