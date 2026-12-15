@@ -121,6 +121,21 @@ def test_plot_general_view_skips_summary_box_without_profile_or_fault_data() -> 
         plot_general_view.plt.close(fig)
 
 
+@pytest.mark.parametrize("lateral_accel, has_lateral", [(0.0, False), (1.0, True)])
+def test_plot_general_view_shows_lateral_panel_only_with_data(
+    tmp_path: Path, lateral_accel: float, has_lateral: bool,
+) -> None:
+    """The lateral panel needs recorded data; only the last panel shows the time."""
+    data = plot_general_view._read_csv(str(_make_run(tmp_path) / "telemetry.csv"))
+    data["vehicle_ay"] = [lateral_accel] * len(data["times"])
+    fig = plot_general_view.build_figure(data)
+    try:
+        assert any(ax.get_ylabel() == "Yaw Rate (deg/s)" for ax in fig.axes) is has_lateral
+        assert [ax.get_ylabel() for ax in fig.axes if ax.get_xlabel() == "Time (s)"] == ["Events (0-1)"]
+    finally:
+        plot_general_view.plt.close(fig)
+
+
 def test_plot_general_view_fault_only_summary_omits_profile_placeholders() -> None:
     """Fault-only telemetry renders a compact fault summary without RunProfile placeholders."""
     fig = plot_general_view.plt.figure()
@@ -245,6 +260,25 @@ def test_plot_loop_health_time_axes_share_x_but_histogram_is_independent() -> No
         for ax in (ax_miss, ax_sim, ax_wd, ax_ffbq):
             assert shared.joined(ax_period, ax)
         assert not shared.joined(ax_period, ax_hist)
+    finally:
+        plot_loop_health.plt.close(fig)
+
+
+@pytest.mark.parametrize("has_ffbq, last_panel", [
+    (True, "FFB updates"),
+    (False, "Budget remaining (%)"),
+])
+def test_plot_loop_health_labels_time_on_last_panel(
+    tmp_path: Path, has_ffbq: bool, last_panel: str,
+) -> None:
+    """The force-feedback panel is optional; the lowest panel carries the time label."""
+    data = plot_loop_health._read_csv(str(_make_loop_health_run(tmp_path) / "telemetry.csv"))
+    if not has_ffbq:
+        data["_present_columns"] -= {"ffbq_updates"}
+    fig = plot_loop_health.build_figure(data, loop_hz=100.0)
+    try:
+        assert [ax.get_ylabel() for ax in fig.axes if ax.get_xlabel() == "Time (s)"] == [last_panel]
+        assert any(ax.get_ylabel() == "FFB updates" for ax in fig.axes) is has_ffbq
     finally:
         plot_loop_health.plt.close(fig)
 

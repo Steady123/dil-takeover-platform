@@ -22,6 +22,7 @@ from tools.plots._common import (  # noqa: E402
     STATE_COLORS,
     apply_fault_active_spans as _apply_fault_active_spans,
     apply_standard_figure_layout as _apply_standard_figure_layout,
+    apply_state_background as _apply_state_background,
     compute_bool_blocks as _compute_bool_blocks,
     compute_fault_active_blocks as _compute_fault_active_blocks,
     compute_state_blocks as _compute_state_blocks,
@@ -52,9 +53,6 @@ def main(argv: list[str] | None = None) -> int:
         print(str(exc), file=sys.stderr)
         return 1
 
-    profile_snapshot = _load_profile_snapshot(filepath)
-
-    # --- 1. Read the Data ---
     data = _read_csv(filepath)
     if data is None:
         return 1
@@ -68,278 +66,8 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
 
-    # --- 2. Derive extra signals ---
-    # Error is measured against the *effective* setpoint (the value the PID
-    # actually tracks after SteeringTargetMode clamping), not the raw CM angle.
-    # This gives correct error numbers for NO_MOVEMENT (setpoint=0) and
-    # MINOR_MOVEMENT (setpoint=clamped value).
-    data["error_angles"] = [
-        s - r for s, r in zip(data["effective_angles"], data["real_angles"])
-    ]
+    fig = build_figure(data, profile=_load_profile_snapshot(filepath))
 
-    # Detect whether the effective signals differ from the filtered CM signals.
-    # When target mode is FULL_RANGE they are identical; for NO_MOVEMENT /
-    # MINOR_MOVEMENT they diverge, triggering the extra plot lines.
-    # Use math.isclose to avoid spurious line additions caused by floating-point
-    # rounding noise (rel_tol=1e-9, abs_tol=1e-6 deg covers sub-microdegree noise).
-    has_effective_ang = any(
-        not math.isclose(e, f, rel_tol=1e-9, abs_tol=1e-6)
-        for e, f in zip(data["effective_angles"], data["sim_angles"])
-    )
-    has_effective_vel = any(
-        not math.isclose(e, f, rel_tol=1e-9, abs_tol=1e-6)
-        for e, f in zip(data["effective_velocity"], data["sim_velocity"])
-    )
-
-    state_blocks = _compute_state_blocks(data["times"], data["states"])
-    hard_takeover_events = _compute_hard_takeover_events(data)
-    soft_blocks = _compute_soft_blocks(data["times"], data["takeover_levels"])
-    safety_events = _compute_safety_events(data)
-    fault_active_blocks = _compute_fault_active_blocks(data)
-
-    # Keep the lateral panel optional so old telemetry CSVs still open.
-    has_lateral = any(v != 0.0 for v in data["vehicle_ay"])
-
-    # --- 3. Setup the Plot Dashboard ---
-    num_panels = 7 if has_lateral else 6
-    ratios = [2.5, 1.5, 2, 2, 2, 1.5, 1.5] if has_lateral else [2.5, 1.5, 2, 2, 2, 1.5]
-
-    fig = plt.figure(figsize=(16, 18 if has_lateral else 16))
-    gs = fig.add_gridspec(
-        num_panels, 2,
-        height_ratios=ratios,
-        width_ratios=[3, 1],
-    )
-
-    ax_angle  = fig.add_subplot(gs[0, 0])
-    ax_error  = fig.add_subplot(gs[1, 0], sharex=ax_angle)
-    ax_vel    = fig.add_subplot(gs[2, 0], sharex=ax_angle)
-    ax_torque = fig.add_subplot(gs[3, 0], sharex=ax_angle)
-    ax_pedals = fig.add_subplot(gs[4, 0], sharex=ax_angle)
-    if has_lateral:
-        ax_lateral = fig.add_subplot(gs[5, 0], sharex=ax_angle)
-        ax_events  = fig.add_subplot(gs[6, 0], sharex=ax_angle)
-    else:
-        ax_lateral = None
-        ax_events  = fig.add_subplot(gs[5, 0], sharex=ax_angle)
-
-    # Right column: histogram alongside Panel 2 (error); all others invisible
-    ax_hist = fig.add_subplot(gs[1, 1])
-    for _r in [0] + list(range(2, num_panels)):
-        fig.add_subplot(gs[_r, 1]).set_visible(False)
-
-    if has_lateral:
-        axes = [ax_angle, ax_error, ax_vel, ax_torque, ax_pedals, ax_lateral, ax_events]
-    else:
-        axes = [ax_angle, ax_error, ax_vel, ax_torque, ax_pedals, ax_events]
-
-    # Hide x-tick labels on all time panels except the last
-    for ax in axes[:-1]:
-        plt.setp(ax.get_xticklabels(), visible=False)
-
-    if fig.canvas.manager is not None:
-        fig.canvas.manager.set_window_title('Steer-by-Wire Telemetry Analysis')
-
-    all_axes = axes
-
-    # --- Helper for all panels ---
-    def apply_all(ax):
-        _apply_state_background(ax, state_blocks)
-        _apply_soft_highlight(ax, soft_blocks)
-        _apply_takeover_lines(ax, hard_takeover_events)
-        _apply_fault_active_spans(ax, fault_active_blocks)
-
-    for ax in all_axes:
-        apply_all(ax)
-
-    t = data["times"]
-
-    # --- Panel 1: Angle ---
-    has_raw_ang = any(
-        r != f for r, f in zip(data["sim_angles_raw"], data["sim_angles"])
-    )
-    if has_raw_ang:
-        ax_angle.plot(t, data["sim_angles_raw"], color='lightcoral', lw=1,
-                      alpha=0.35, label='Sim Target (raw CM)')
-    ax_angle.plot(t, data["sim_angles"], 'b--', label='Sim Target (filtered, CM)', alpha=0.8, lw=2)
-    if has_effective_ang:
-        ax_angle.plot(t, data["effective_angles"], color='darkorange', lw=2,
-                      linestyle='-.', alpha=0.9, label='Sim Target (effective/limited)')
-    if _has_finite_nonzero_series(data["fault_original_target_deg"]):
-        ax_angle.plot(t, data["fault_original_target_deg"], color='#7f8c8d',
-                      lw=1.0, linestyle=':', alpha=0.8,
-                      label='Fault original target')
-    if _has_finite_nonzero_series(data["fault_faulty_target_deg"]):
-        ax_angle.plot(t, data["fault_faulty_target_deg"], color=FAULT_ACTIVE_COLOR,
-                      lw=1.4, linestyle=':', alpha=0.9,
-                      label='Faulty target')
-    ax_angle.plot(t, data["real_angles"], 'k-', label='Physical Wheel', lw=2)
-    ax_angle.set_ylabel('Angle (deg)', fontweight='bold')
-    ax_angle.legend(loc='upper left', fontsize=8)
-    ax_angle.grid(True)
-
-    # --- Panel 2: Tracking Error (state-aware alpha + histogram inset) ---
-    # Error = effective_target_angle - real_angle.
-    _plot_state_aware_error(ax_error, t, data["error_angles"], state_blocks)
-    ax_error.fill_between(t, data["error_angles"], alpha=0.10, color='purple')
-    ax_error.axhline(0, color='gray', linewidth=0.8, linestyle='--')
-    ax_error.set_ylabel('Error to eff. target (deg)', color='purple', fontweight='bold')
-    ax_error.legend(loc='upper right', fontsize=8)
-    ax_error.grid(True)
-    _render_error_histogram(ax_hist, data["error_angles"], data["states"])
-
-    # --- Panel 3: Velocity ---
-    has_raw_vel = any(
-        r != f for r, f in zip(data["sim_velocity_raw"], data["sim_velocity"])
-    )
-    if has_raw_vel:
-        ax_vel.plot(t, data["sim_velocity_raw"], color='lightcoral', lw=1,
-                    alpha=0.35, label='Target Vel (raw CM)')
-    ax_vel.plot(t, data["sim_velocity"], 'b--', label='Target Vel (filtered, CM)', alpha=0.8, lw=1.5)
-    if has_effective_vel:
-        ax_vel.plot(t, data["effective_velocity"], color='#2ca02c', lw=2,
-                    linestyle='-.', alpha=0.9, label='Target Vel (effective/limited)')
-    ax_vel.plot(t, data["velocities"], color='darkorange', label='Real Vel', lw=2)
-    ax_vel.axhline(0, color='gray', linewidth=0.8, linestyle='--')
-    ax_vel.set_ylabel('Velocity (deg/s)', fontweight='bold')
-    ax_vel.legend(loc='upper right', fontsize=8)
-    ax_vel.grid(True)
-
-    # --- Panel 4: Torque ---
-    ax_torque.plot(t, data["torques"], 'g-', label='Final ffb_constant_force', lw=2)
-    ax_torque.axhline(0, color='gray', linewidth=0.8, linestyle='--')
-    ax_torque.set_ylabel('FFB command (counts)', fontweight='bold')
-    # Lower-right keeps the legend clear of the TAKEOVER annotations,
-    # which are always pinned near the top of this panel.
-    ax_torque.legend(loc='lower right', fontsize=8)
-    ax_torque.grid(True)
-
-    # Annotate hard takeover events above the panel so the labels never
-    # cover the legend or the torque trace itself.
-    if hard_takeover_events:
-        t_min = data["times"][0] if data["times"] else 0.0
-        t_max = data["times"][-1] if data["times"] else 1.0
-        t_span = max(t_max - t_min, 1e-9)
-        for t_event, reason in hard_takeover_events:
-            ax_torque.axvline(t_event, color='red', lw=1.2, linestyle=':',
-                              alpha=0.9)
-            ha = 'left' if (t_event - t_min) / t_span <= 0.5 else 'right'
-            ax_torque.annotate(
-                f'TAKEOVER: {reason}',
-                xy=(t_event, 1.0), xycoords=('data', 'axes fraction'),
-                xytext=(2 if ha == 'left' else -2, 3),
-                textcoords='offset points',
-                ha=ha, va='bottom',
-                color='red', fontweight='bold', fontsize=8,
-                bbox=dict(facecolor='white', alpha=0.8, edgecolor='red'),
-            )
-    for t_start, t_end in _compute_bool_blocks(data["times"], data["blend_is_blending"]):
-        ax_torque.axvspan(t_start, t_end, color='#3498db', alpha=0.10, lw=0)
-
-    # --- Panel 5: Pedals & Soft-Accel ---
-    ax_pedals.plot(t, data["pedal_gas"], color='#2ecc71', label='Accelerator', lw=2)
-    ax_pedals.plot(t, data["pedal_brake"], color='#e74c3c', label='Brake', lw=2)
-    ax_pedals.plot(t, data["soft_intensities"], color='#f39c12', label='Soft-Accel Intensity',
-                   lw=1.5, linestyle='--', alpha=0.8)
-    ax_pedals.fill_between(t, data["soft_intensities"], alpha=0.10, color='#f39c12')
-
-    if any(v > 0.0 for v in data["accel_overrides"]):
-        ax_pedals.plot(t, data["accel_overrides"], color='#9b59b6', label='sim_accel_override',
-                       lw=1.5, linestyle=':', alpha=0.7)
-
-    ax_pedals.set_ylim(-0.05, 1.10)
-    ax_pedals.axhline(0, color='gray', linewidth=0.8, linestyle='--')
-    ax_pedals.axhline(1, color='gray', linewidth=0.5, linestyle='--', alpha=0.5)
-    ax_pedals.set_ylabel('Pedal / Intensity (0-1)', fontweight='bold')
-    ax_pedals.legend(loc='upper left', ncol=2, fontsize=9)
-    ax_pedals.grid(True)
-
-    # --- Panel 6: Lateral Dynamics (Phase H) ---
-    if ax_lateral is not None:
-        ax_lat_ay = ax_lateral
-        ax_lat_yaw = ax_lat_ay.twinx()
-
-        ln1 = ax_lat_ay.plot(t, data["vehicle_ay"], color='#e74c3c', lw=2,
-                             label='Lateral Accel (m/s²)', alpha=0.9)
-        ax_lat_ay.fill_between(t, data["vehicle_ay"], alpha=0.10, color='#e74c3c')
-        ax_lat_ay.axhline(0, color='gray', linewidth=0.8, linestyle='--')
-        ax_lat_ay.set_ylabel('Lateral Accel (m/s²)', color='#e74c3c', fontweight='bold')
-
-        ln2 = ax_lat_yaw.plot(t, data["yaw_rates"], color='#3498db', lw=1.5,
-                              linestyle='--', label='Yaw Rate (deg/s)', alpha=0.7)
-        ax_lat_yaw.set_ylabel('Yaw Rate (deg/s)', color='#3498db', fontweight='bold')
-
-        # Kombinierte Legende
-        lns = ln1 + ln2
-        labs = [l.get_label() for l in lns]
-        ax_lat_ay.legend(lns, labs, loc='upper left', fontsize=9)
-        ax_lat_ay.grid(True)
-
-    # --- Panel 7: Re-Engage & Safety Events ---
-    ax_events.plot(t, data["re_engage_progress"], color='#6a5acd', label='Re-Engage Progress',
-                   lw=2, alpha=0.9)
-    ax_events.fill_between(t, data["re_engage_progress"], alpha=0.15, color='#6a5acd')
-
-    # Safety Faults als rote Marker
-    ax_events.plot(t, data["safety_faults"], color='#e63946', label='Safety Fault',
-                   lw=1.5, linestyle='-', alpha=0.8)
-    if data.get("_has_fault_steering"):
-        ax_fault = ax_events.twinx()
-        ax_fault.plot(t, data["fault_progress"], color=FAULT_ACTIVE_COLOR,
-                       label='Fault progress', lw=1.2, linestyle=':', alpha=0.8)
-        ax_fault.step(t, data["fault_active"], color=FAULT_ACTIVE_COLOR,
-                      label='Fault active', lw=1.0, linestyle='--', alpha=0.7,
-                      where='post')
-        ax_fault.set_ylim(-0.05, 1.10)
-        ax_fault.set_ylabel('Fault progress / active', color=FAULT_ACTIVE_COLOR, fontweight='bold')
-        ax_fault.tick_params(axis='y', labelcolor=FAULT_ACTIVE_COLOR)
-        ax_fault.legend(loc='upper right', fontsize=8)
-
-    # Safety-Events annotieren
-    for t_event, reason in safety_events:
-        ax_events.annotate(
-            f'⚠ {reason}',
-            xy=(t_event, 1.0),
-            xytext=(t_event + 0.2, 0.8),
-            color='#e63946', fontweight='bold', fontsize=8,
-            bbox=dict(facecolor='white', alpha=0.8, edgecolor='#e63946'),
-            arrowprops=dict(arrowstyle='->', color='#e63946', lw=1.2),
-        )
-
-    # Re-Engage Rejection annotieren
-    for t_event, reason in _compute_rejection_events(data):
-        ax_events.annotate(
-            f'✗ {reason}',
-            xy=(t_event, 0.0),
-            xytext=(t_event + 0.2, 0.3),
-            color='#6a5acd', fontweight='bold', fontsize=8,
-            bbox=dict(facecolor='white', alpha=0.8, edgecolor='#6a5acd'),
-            arrowprops=dict(arrowstyle='->', color='#6a5acd', lw=1.2),
-        )
-
-    ax_events.set_ylim(-0.05, 1.10)
-    ax_events.axhline(0, color='gray', linewidth=0.8, linestyle='--')
-    ax_events.axhline(1, color='gray', linewidth=0.5, linestyle='--', alpha=0.5)
-    ax_events.set_ylabel('Events (0-1)', fontweight='bold')
-    ax_events.set_xlabel('Time (s)', fontweight='bold', fontsize=12)
-    ax_events.legend(loc='upper left', ncol=2, fontsize=9)
-    ax_events.grid(True)
-
-    # --- 4. Global Legend ---
-    legend_patches = [
-        Patch(color=c, alpha=0.4, label=s)
-        for s, c in STATE_COLORS.items() if s not in INACTIVE_STATES
-    ]
-    legend_patches.append(Patch(color='#ffd166', alpha=0.4, label='SOFT_ACCEL Phase'))
-    legend_patches.append(Patch(color='#3498db', alpha=0.10, label='BLENDING'))
-    if fault_active_blocks:
-        legend_patches.append(Patch(color=FAULT_ACTIVE_COLOR, alpha=0.25, label=FAULT_ACTIVE_LABEL))
-    _apply_standard_figure_layout(
-        fig,
-        title='Steer-by-Wire Dynamics & State Phases',
-        legend_handles=legend_patches,
-    )
-    _render_profile_summary_box(fig, profile_snapshot, data)
     if args.out is not None:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         fig.savefig(args.out, dpi=120)
@@ -366,6 +94,279 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
         help="Save the figure as PNG instead of opening an interactive window.",
     )
     return parser.parse_args(argv)
+
+
+# =================================================================
+# Figure
+# =================================================================
+
+def build_figure(data: dict, *, profile: dict | None = None) -> plt.Figure:
+    """Render the overview dashboard and return the figure.
+
+    Args:
+        data: Telemetry columns from ``_read_csv``, with at least one row.
+        profile: Parsed ``profile.json`` for the summary box, if there is one.
+    """
+    t = data["times"]
+    state_blocks = _compute_state_blocks(t, data["states"])
+    soft_blocks = _compute_soft_blocks(t, data["takeover_levels"])
+    hard_takeover_events = _compute_hard_takeover_events(data)
+    fault_active_blocks = _compute_fault_active_blocks(data)
+
+    # Keep the lateral panel optional so old telemetry CSVs still open.
+    has_lateral = any(v != 0.0 for v in data["vehicle_ay"])
+    fig, time_axes, ax_hist = _make_axes(has_lateral)
+    if fig.canvas.manager is not None:
+        fig.canvas.manager.set_window_title('Steer-by-Wire Telemetry Analysis')
+
+    for ax in time_axes.values():
+        _apply_state_background(ax, state_blocks, alpha=0.15)
+        _apply_soft_highlight(ax, soft_blocks)
+        _apply_takeover_lines(ax, hard_takeover_events)
+        _apply_fault_active_spans(ax, fault_active_blocks)
+
+    _panel_angle(time_axes["angle"], data)
+    _panel_error(time_axes["error"], ax_hist, data, state_blocks)
+    _panel_velocity(time_axes["velocity"], data)
+    _panel_torque(time_axes["torque"], data, hard_takeover_events)
+    _panel_pedals(time_axes["pedals"], data)
+    if has_lateral:
+        _panel_lateral(time_axes["lateral"], data)
+    _panel_events(time_axes["events"], data)
+
+    legend_patches = [
+        Patch(color=c, alpha=0.4, label=s)
+        for s, c in STATE_COLORS.items() if s not in INACTIVE_STATES
+    ]
+    legend_patches.append(Patch(color='#ffd166', alpha=0.4, label='SOFT_ACCEL Phase'))
+    legend_patches.append(Patch(color='#3498db', alpha=0.10, label='BLENDING'))
+    if fault_active_blocks:
+        legend_patches.append(Patch(color=FAULT_ACTIVE_COLOR, alpha=0.25, label=FAULT_ACTIVE_LABEL))
+    _apply_standard_figure_layout(
+        fig,
+        title='Steer-by-Wire Dynamics & State Phases',
+        legend_handles=legend_patches,
+    )
+    _render_profile_summary_box(fig, profile, data)
+    return fig
+
+
+def _make_axes(has_lateral: bool) -> tuple[plt.Figure, dict, plt.Axes]:
+    """Return the figure, the time axes by panel name (top to bottom) and the histogram axes."""
+    height_ratios = {"angle": 2.5, "error": 1.5, "velocity": 2, "torque": 2, "pedals": 2}
+    if has_lateral:
+        height_ratios["lateral"] = 1.5
+    height_ratios["events"] = 1.5
+
+    fig = plt.figure(figsize=(16, 18 if has_lateral else 16))
+    gs = fig.add_gridspec(
+        len(height_ratios), 2,
+        height_ratios=list(height_ratios.values()),
+        width_ratios=[3, 1],
+    )
+    time_axes: dict = {}
+    for row, name in enumerate(height_ratios):
+        # All panels share the time axis of the first one.
+        time_axes[name] = fig.add_subplot(gs[row, 0], sharex=time_axes.get("angle"))
+        if name != "events":
+            # Only the last panel shows the time labels.
+            plt.setp(time_axes[name].get_xticklabels(), visible=False)
+
+    # The right column is empty except for the histogram next to the error panel.
+    ax_hist = fig.add_subplot(gs[1, 1])
+    return fig, time_axes, ax_hist
+
+
+# =================================================================
+# Panels
+# =================================================================
+
+def _differs(a: list[float], b: list[float]) -> bool:
+    """Return whether two signals differ by more than floating-point rounding noise.
+
+    Effective and filtered CM signals are identical when the target mode is
+    FULL_RANGE; for NO_MOVEMENT / MINOR_MOVEMENT they diverge and get an extra line.
+    """
+    return any(
+        not math.isclose(x, y, rel_tol=1e-9, abs_tol=1e-6)
+        for x, y in zip(a, b)
+    )
+
+
+def _panel_angle(ax, data: dict) -> None:
+    """Steering angle: simulator targets, fault targets and wheel."""
+    t = data["times"]
+    if data["sim_angles_raw"] != data["sim_angles"]:
+        ax.plot(t, data["sim_angles_raw"], color='lightcoral', lw=1,
+                alpha=0.35, label='Sim Target (raw CM)')
+    ax.plot(t, data["sim_angles"], 'b--', label='Sim Target (filtered, CM)', alpha=0.8, lw=2)
+    if _differs(data["effective_angles"], data["sim_angles"]):
+        ax.plot(t, data["effective_angles"], color='darkorange', lw=2,
+                linestyle='-.', alpha=0.9, label='Sim Target (effective/limited)')
+    if _has_finite_nonzero_series(data["fault_original_target_deg"]):
+        ax.plot(t, data["fault_original_target_deg"], color='#7f8c8d',
+                lw=1.0, linestyle=':', alpha=0.8,
+                label='Fault original target')
+    if _has_finite_nonzero_series(data["fault_faulty_target_deg"]):
+        ax.plot(t, data["fault_faulty_target_deg"], color=FAULT_ACTIVE_COLOR,
+                lw=1.4, linestyle=':', alpha=0.9,
+                label='Faulty target')
+    ax.plot(t, data["real_angles"], 'k-', label='Physical Wheel', lw=2)
+    ax.set_ylabel('Angle (deg)', fontweight='bold')
+    ax.legend(loc='upper left', fontsize=8)
+    ax.grid(True)
+
+
+def _panel_error(ax, ax_hist, data: dict, state_blocks: list) -> None:
+    """Tracking error over time, with its histogram in ``ax_hist``."""
+    t = data["times"]
+    # Error is measured against the *effective* setpoint (the value the PID
+    # actually tracks after SteeringTargetMode clamping), not the raw CM angle.
+    # This gives correct error numbers for NO_MOVEMENT (setpoint=0) and
+    # MINOR_MOVEMENT (setpoint=clamped value).
+    errors = [s - r for s, r in zip(data["effective_angles"], data["real_angles"])]
+    _plot_state_aware_error(ax, t, errors, state_blocks)
+    ax.fill_between(t, errors, alpha=0.10, color='purple')
+    ax.axhline(0, color='gray', linewidth=0.8, linestyle='--')
+    ax.set_ylabel('Error to eff. target (deg)', color='purple', fontweight='bold')
+    ax.legend(loc='upper right', fontsize=8)
+    ax.grid(True)
+    _render_error_histogram(ax_hist, errors, data["states"])
+
+
+def _panel_velocity(ax, data: dict) -> None:
+    """Steering speed: targets and wheel."""
+    t = data["times"]
+    if data["sim_velocity_raw"] != data["sim_velocity"]:
+        ax.plot(t, data["sim_velocity_raw"], color='lightcoral', lw=1,
+                alpha=0.35, label='Target Vel (raw CM)')
+    ax.plot(t, data["sim_velocity"], 'b--', label='Target Vel (filtered, CM)', alpha=0.8, lw=1.5)
+    if _differs(data["effective_velocity"], data["sim_velocity"]):
+        ax.plot(t, data["effective_velocity"], color='#2ca02c', lw=2,
+                linestyle='-.', alpha=0.9, label='Target Vel (effective/limited)')
+    ax.plot(t, data["velocities"], color='darkorange', label='Real Vel', lw=2)
+    ax.axhline(0, color='gray', linewidth=0.8, linestyle='--')
+    ax.set_ylabel('Velocity (deg/s)', fontweight='bold')
+    ax.legend(loc='upper right', fontsize=8)
+    ax.grid(True)
+
+
+def _panel_torque(ax, data: dict, hard_takeover_events: list[tuple]) -> None:
+    """Force-feedback command with takeover reasons and blending phases."""
+    t = data["times"]
+    ax.plot(t, data["torques"], 'g-', label='Final ffb_constant_force', lw=2)
+    ax.axhline(0, color='gray', linewidth=0.8, linestyle='--')
+    ax.set_ylabel('FFB command (counts)', fontweight='bold')
+    # Lower-right keeps the legend clear of the TAKEOVER annotations,
+    # which are always pinned near the top of this panel.
+    ax.legend(loc='lower right', fontsize=8)
+    ax.grid(True)
+
+    # Annotate hard takeover events above the panel so the labels never
+    # cover the legend or the torque trace itself.
+    t_span = max(t[-1] - t[0], 1e-9)
+    for t_event, reason in hard_takeover_events:
+        ax.axvline(t_event, color='red', lw=1.2, linestyle=':', alpha=0.9)
+        ha = 'left' if (t_event - t[0]) / t_span <= 0.5 else 'right'
+        ax.annotate(
+            f'TAKEOVER: {reason}',
+            xy=(t_event, 1.0), xycoords=('data', 'axes fraction'),
+            xytext=(2 if ha == 'left' else -2, 3),
+            textcoords='offset points',
+            ha=ha, va='bottom',
+            color='red', fontweight='bold', fontsize=8,
+            bbox=dict(facecolor='white', alpha=0.8, edgecolor='red'),
+        )
+    for t_start, t_end in _compute_bool_blocks(t, data["blend_is_blending"]):
+        ax.axvspan(t_start, t_end, color='#3498db', alpha=0.10, lw=0)
+
+
+def _panel_pedals(ax, data: dict) -> None:
+    """Pedals and soft acceleration."""
+    t = data["times"]
+    ax.plot(t, data["pedal_gas"], color='#2ecc71', label='Accelerator', lw=2)
+    ax.plot(t, data["pedal_brake"], color='#e74c3c', label='Brake', lw=2)
+    ax.plot(t, data["soft_intensities"], color='#f39c12', label='Soft-Accel Intensity',
+            lw=1.5, linestyle='--', alpha=0.8)
+    ax.fill_between(t, data["soft_intensities"], alpha=0.10, color='#f39c12')
+
+    if any(v > 0.0 for v in data["accel_overrides"]):
+        ax.plot(t, data["accel_overrides"], color='#9b59b6', label='sim_accel_override',
+                lw=1.5, linestyle=':', alpha=0.7)
+
+    ax.set_ylim(-0.05, 1.10)
+    ax.axhline(0, color='gray', linewidth=0.8, linestyle='--')
+    ax.axhline(1, color='gray', linewidth=0.5, linestyle='--', alpha=0.5)
+    ax.set_ylabel('Pedal / Intensity (0-1)', fontweight='bold')
+    ax.legend(loc='upper left', ncol=2, fontsize=9)
+    ax.grid(True)
+
+
+def _panel_lateral(ax, data: dict) -> None:
+    """Lateral acceleration and yaw rate."""
+    t = data["times"]
+    ax_yaw = ax.twinx()
+
+    lines = ax.plot(t, data["vehicle_ay"], color='#e74c3c', lw=2,
+                    label='Lateral Accel (m/s²)', alpha=0.9)
+    ax.fill_between(t, data["vehicle_ay"], alpha=0.10, color='#e74c3c')
+    ax.axhline(0, color='gray', linewidth=0.8, linestyle='--')
+    ax.set_ylabel('Lateral Accel (m/s²)', color='#e74c3c', fontweight='bold')
+
+    lines += ax_yaw.plot(t, data["yaw_rates"], color='#3498db', lw=1.5,
+                         linestyle='--', label='Yaw Rate (deg/s)', alpha=0.7)
+    ax_yaw.set_ylabel('Yaw Rate (deg/s)', color='#3498db', fontweight='bold')
+
+    # One legend for both y-axes.
+    ax.legend(lines, [line.get_label() for line in lines], loc='upper left', fontsize=9)
+    ax.grid(True)
+
+
+def _panel_events(ax, data: dict) -> None:
+    """Re-engage progress, safety faults, rejected re-engages and the fault ramp."""
+    t = data["times"]
+    ax.plot(t, data["re_engage_progress"], color='#6a5acd', label='Re-Engage Progress',
+            lw=2, alpha=0.9)
+    ax.fill_between(t, data["re_engage_progress"], alpha=0.15, color='#6a5acd')
+    ax.plot(t, data["safety_faults"], color='#e63946', label='Safety Fault',
+            lw=1.5, linestyle='-', alpha=0.8)
+
+    if data.get("_has_fault_steering"):
+        ax_fault = ax.twinx()
+        ax_fault.plot(t, data["fault_progress"], color=FAULT_ACTIVE_COLOR,
+                      label='Fault progress', lw=1.2, linestyle=':', alpha=0.8)
+        ax_fault.step(t, data["fault_active"], color=FAULT_ACTIVE_COLOR,
+                      label='Fault active', lw=1.0, linestyle='--', alpha=0.7,
+                      where='post')
+        ax_fault.set_ylim(-0.05, 1.10)
+        ax_fault.set_ylabel('Fault progress / active', color=FAULT_ACTIVE_COLOR, fontweight='bold')
+        ax_fault.tick_params(axis='y', labelcolor=FAULT_ACTIVE_COLOR)
+        ax_fault.legend(loc='upper right', fontsize=8)
+
+    for t_event, reason in _compute_safety_events(data):
+        _annotate_event(ax, t_event, f'⚠ {reason}', y=1.0, y_text=0.8, color='#e63946')
+    for t_event, reason in _compute_rejection_events(data):
+        _annotate_event(ax, t_event, f'✗ {reason}', y=0.0, y_text=0.3, color='#6a5acd')
+
+    ax.set_ylim(-0.05, 1.10)
+    ax.axhline(0, color='gray', linewidth=0.8, linestyle='--')
+    ax.axhline(1, color='gray', linewidth=0.5, linestyle='--', alpha=0.5)
+    ax.set_ylabel('Events (0-1)', fontweight='bold')
+    ax.set_xlabel('Time (s)', fontweight='bold', fontsize=12)
+    ax.legend(loc='upper left', ncol=2, fontsize=9)
+    ax.grid(True)
+
+
+def _annotate_event(ax, t_event: float, text: str, *, y: float, y_text: float, color: str) -> None:
+    """Label an event at height ``y`` with a boxed text and an arrow."""
+    ax.annotate(
+        text,
+        xy=(t_event, y),
+        xytext=(t_event + 0.2, y_text),
+        color=color, fontweight='bold', fontsize=8,
+        bbox=dict(facecolor='white', alpha=0.8, edgecolor=color),
+        arrowprops=dict(arrowstyle='->', color=color, lw=1.2),
+    )
 
 
 # =================================================================
@@ -484,12 +485,6 @@ def _compute_rejection_events(data: dict) -> list[tuple]:
 # =================================================================
 # Plot Helpers
 # =================================================================
-
-def _apply_state_background(ax, state_blocks: list) -> None:
-    """Zeichnet State-Phasen als Hintergrundfarben (alpha=0.15)."""
-    from tools.plots._common import apply_state_background
-    apply_state_background(ax, state_blocks, alpha=0.15)
-
 
 def _apply_soft_highlight(ax, soft_blocks: list) -> None:
     """Zeichnet SOFT_ACCEL Phasen als gelbes Overlay."""

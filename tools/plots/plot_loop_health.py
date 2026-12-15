@@ -68,8 +68,6 @@ _WD_COLORS = [
 # never drift apart.
 _SIM_STALE_TIMEOUT_MS = CarMakerConfig.STALE_TIMEOUT_S * 1000.0
 
-_HEIGHT_RATIOS_WITH_FFBQ = [2, 1.6, 1.5, 1.6, 2, 1.2]
-_HEIGHT_RATIOS_NO_FFBQ = [2, 1.6, 1.5, 1.6, 2]
 _FIG_HEIGHT_WITH_FFBQ = 18
 _FIG_HEIGHT_NO_FFBQ = 16
 
@@ -100,12 +98,6 @@ def main(argv: list[str] | None = None) -> int:
         print(f"plot_loop_health: invalid run metadata: {exc}", file=sys.stderr)
         return 1
 
-    profile_snapshot = load_profile_snapshot(filepath)
-    watchdog_budgets, watchdog_source = _watchdog_budgets_from_profile(
-        profile_snapshot,
-        loop_hz=loop_hz,
-    )
-
     if not data["times"]:
         print(
             "plot_loop_health: no active frames in telemetry CSV "
@@ -114,226 +106,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
 
-    # --- Derive auxiliary signals -------------------------------------
-    target_dt_ms = 1000.0 / loop_hz
-    dt_ms = [v * 1000.0 for v in data["dt_raw"]]
-    window_frames = max(1, round(loop_hz))
-    jitter_ms = _rolling_std(dt_ms, window=window_frames)  # 1 s window
-    miss_per_cycle = _diff_clipped_to_01(data["loop_deadline_misses"])
-    miss_rolling_pct = [
-        100.0 * v for v in _rolling_mean(miss_per_cycle, window=window_frames)
-    ]
-
-    sim_age_ms = data["sim_age_ms"]
-    if "sim_age_ms" not in data["_present_columns"]:
-        # Fallback for runs that pre-date the ``sim_age_ms`` column:
-        # derive age from ``sim_update_seq`` stagnation × dt. We rely on
-        # column presence (not "all values are zero") so that a quiet
-        # in-process run that legitimately reports ``0.0 ms`` is not
-        # silently overwritten with the seq-derived approximation.
-        sim_age_ms = _derive_sim_age_ms(
-            data["sim_update_seq"], data["dt"], loop_hz=loop_hz,
-        )
-
-    has_ffbq = "ffbq_updates" in data["_present_columns"]
-
-    state_blocks = compute_state_blocks(data["times"], data["states"])
-
-    # --- Figure layout ------------------------------------------------
-    fig, axes = _make_axes(has_ffbq)
-    if has_ffbq:
-        ax_period, ax_hist, ax_miss, ax_sim, ax_wd, ax_ffbq = axes
-    else:
-        ax_period, ax_hist, ax_miss, ax_sim, ax_wd = axes
-        ax_ffbq = None
-
-    try:
-        manager = fig.canvas.manager
-    except AttributeError:
-        manager = None
-    if manager is not None and hasattr(manager, "set_window_title"):
-        manager.set_window_title("Loop Health - Timing & System Diagnostics")
-
-    # Time-axis panels share x; histogram is independent.
-    for ax in (ax_period, ax_miss, ax_sim, ax_wd):
-        apply_state_background(ax, state_blocks)
-    if ax_ffbq is not None:
-        apply_state_background(ax_ffbq, state_blocks)
-
-    # =============================================================
-    # Panel 1: Loop period over time + jitter
-    # =============================================================
-    t = data["times"]
-    ax_period.plot(t, dt_ms, color='#1f77b4', lw=0.8, label='dt_raw (ms)', alpha=0.85)
-    ax_period.axhline(target_dt_ms, color='black', linewidth=1.0,
-                      linestyle='--', label=f'target {target_dt_ms:.2f} ms')
-    # Mark the cycles where the loop replaced the measured dt with the
-    # nominal value (debugger pauses, scheduler hiccups).
-    clamped_t = [t[i] for i, c in enumerate(data["dt_clamped"]) if c]
-    clamped_y = [dt_ms[i] for i, c in enumerate(data["dt_clamped"]) if c]
-    if clamped_t:
-        ax_period.scatter(clamped_t, clamped_y, color='red', marker='x',
-                          s=22, zorder=5, label=f'clamped ({len(clamped_t)})')
-    ax_period.set_ylabel('Loop period (ms)', fontweight='bold')
-    ax_period.legend(loc='upper left', fontsize=8)
-    ax_period.grid(True, alpha=0.3)
-
-    ax_jitter = ax_period.twinx()
-    ax_jitter.plot(t, jitter_ms, color='#ff7f0e', lw=1.0, alpha=0.7,
-                   label='jitter (1 s sd)')
-    ax_jitter.set_ylabel('Jitter (ms)', color='#ff7f0e', fontweight='bold')
-    ax_jitter.legend(loc='upper right', fontsize=8)
-
-    # =============================================================
-    # Panel 2: Loop-period histogram (side panel, independent x)
-    # =============================================================
-    if dt_ms:
-        # Tight x-range: p01 .. p99 so outliers don't compress the bulk
-        x_lo = _percentile(dt_ms, 1.0)
-        x_hi = _percentile(dt_ms, 99.0)
-        margin = max(0.1, (x_hi - x_lo) * 0.15)
-        bins = 20
-
-        ax_hist.hist(dt_ms, bins=bins,
-                     range=(x_lo - margin, x_hi + margin),
-                     color='#1f77b4', alpha=0.75,
-                     edgecolor='#0b3d61', linewidth=0.5)
-        p50 = _percentile(dt_ms, 50.0)
-        p95 = _percentile(dt_ms, 95.0)
-        p99 = _percentile(dt_ms, 99.0)
-        ax_hist.axvline(target_dt_ms, color='black',  linestyle='--',
-                        linewidth=1.0, label=f'target {target_dt_ms:.2f}')
-        ax_hist.axvline(p50,          color='#2ca02c', linewidth=1.2,
-                        label=f'p50 {p50:.2f}')
-        ax_hist.axvline(p95,          color='#ff7f0e', linewidth=1.2,
-                        label=f'p95 {p95:.2f}')
-        ax_hist.axvline(p99,          color='#d62728', linewidth=1.2,
-                        label=f'p99 {p99:.2f}')
-        # Always linear scale — the tight x-range already removes the
-        # outlier bars that previously forced a log scale.
-        ax_hist.set_yscale('linear')
-        ax_hist.set_xlim(x_lo - margin, x_hi + margin)
-    ax_hist.set_xlabel('Loop period (ms)', fontweight='bold')
-    ax_hist.set_ylabel('Frame count',      fontweight='bold')
-    ax_hist.set_title('Loop-period histogram (p1\u2013p99)',
-                      fontsize=9, fontweight='bold')
-    ax_hist.legend(loc='upper right', fontsize=7)
-    ax_hist.grid(True, alpha=0.3)
-
-    # =============================================================
-    # Panel 3: Deadline misses
-    # =============================================================
-    ax_miss.plot(t, miss_rolling_pct, color='#d62728', lw=1.2,
-                 label='miss rate (1 s rolling)', alpha=0.9)
-    ax_miss.axhline(1.0, color='#f39c12', linewidth=0.8,
-                    linestyle=':', label='1 % warn')
-    ax_miss.axhline(5.0, color='#e74c3c', linewidth=0.8,
-                    linestyle=':', label='5 % crit')
-    ax_miss.fill_between(t, miss_rolling_pct, alpha=0.15, color='#d62728')
-    ax_miss.set_ylabel('Miss rate (%)', fontweight='bold')
-    ax_miss.legend(loc='upper left', fontsize=8)
-    ax_miss.grid(True, alpha=0.3)
-
-    ax_miss_cum = ax_miss.twinx()
-    ax_miss_cum.plot(t, data["loop_miss_rate_pct"], color='#7f7f7f',
-                     lw=1.0, alpha=0.7, label='cumulative miss %')
-    ax_miss_cum.set_ylabel('Cumulative (%)', color='#7f7f7f', fontweight='bold')
-    ax_miss_cum.legend(loc='upper right', fontsize=8)
-
-    # =============================================================
-    # Panel 4: Sim-adapter freshness
-    # =============================================================
-    ax_sim.plot(t, sim_age_ms, color='#2ca02c', lw=1.0,
-                label='sim_age_ms', alpha=0.9)
-    has_cmd_latency = "sim_cmd_queue_age_ms" in data["_present_columns"]
-    has_snapshot_latency = "sim_snapshot_age_at_cmd_ms" in data["_present_columns"]
-    if has_cmd_latency:
-        ax_sim.plot(t, data["sim_cmd_queue_age_ms"], color='#9467bd',
-                    lw=0.9, alpha=0.85, label='cmd queue age')
-    if has_snapshot_latency:
-        ax_sim.plot(t, data["sim_snapshot_age_at_cmd_ms"], color='#ff7f0e',
-                    lw=0.9, alpha=0.85, label='snapshot age @ cmd')
-    ax_sim.axhline(_SIM_STALE_TIMEOUT_MS, color='red', linewidth=0.8,
-                   linestyle='--',
-                   label=f'stale > {_SIM_STALE_TIMEOUT_MS:.0f} ms')
-    ax_sim.fill_between(t, sim_age_ms, alpha=0.10, color='#2ca02c')
-    ax_sim.set_ylabel('Sim age (ms)', fontweight='bold')
-    ax_sim.legend(loc='upper left', fontsize=8)
-    ax_sim.grid(True, alpha=0.3)
-
-    ax_active = ax_sim.twinx()
-    ax_active.plot(t, data["sim_is_active"], color='#17becf', lw=1.0,
-                   alpha=0.5, drawstyle='steps-post', label='sim_is_active')
-    ax_active.set_ylim(-0.1, 1.5)
-    ax_active.set_ylabel('is_active', color='#17becf', fontweight='bold')
-    ax_active.legend(loc='upper right', fontsize=8)
-
-    # =============================================================
-    # Panel 5: Watchdog budget remaining
-    # =============================================================
-    for (col, (label, max_cycles)), color in zip(watchdog_budgets.items(), _WD_COLORS):
-        if max_cycles <= 0:
-            continue
-        budget = [
-            max(0.0, 100.0 * (1.0 - v / max_cycles)) for v in data[col]
-        ]
-        ax_wd.plot(t, budget, color=color, lw=1.0, alpha=0.85, label=label)
-    ax_wd.axhline(0.0, color='red', linewidth=1.0, linestyle='--',
-                  alpha=0.6, label='trigger')
-    ax_wd.axhline(100.0, color='gray', linewidth=0.5, linestyle=':')
-    ax_wd.set_ylim(-5, 110)
-    ax_wd.set_ylabel('Budget remaining (%)', fontweight='bold')
-    ax_wd.legend(loc='lower left', ncol=4, fontsize=7)
-    ax_wd.grid(True, alpha=0.3)
-
-    # =============================================================
-    # Panel 6: FFB pipeline activity (optional)
-    # =============================================================
-    if ax_ffbq is not None:
-        ax_ffbq.plot(t, data["ffbq_updates"], color='#9467bd', lw=0.8,
-                     alpha=0.85, drawstyle='steps-post',
-                     label='ffbq_updates / cycle')
-        ax_ffbq.fill_between(t, data["ffbq_updates"], alpha=0.15,
-                             color='#9467bd', step='post')
-        ax_ffbq.set_ylim(-0.2, 5.5)
-        ax_ffbq.set_ylabel('FFB updates', fontweight='bold')
-        ax_ffbq.set_xlabel('Time (s)', fontweight='bold', fontsize=12)
-        ax_ffbq.legend(loc='upper left', fontsize=8)
-        ax_ffbq.grid(True, alpha=0.3)
-    else:
-        ax_wd.set_xlabel('Time (s)', fontweight='bold', fontsize=12)
-
-    # =============================================================
-    # Stats textbox
-    # =============================================================
-    stats_text = _build_stats_text(
-        data=data, dt_ms=dt_ms, jitter_ms=jitter_ms,
-        target_dt_ms=target_dt_ms, target_loop_hz=loop_hz,
-        sim_age_ms=sim_age_ms,
-        has_ffbq=has_ffbq,
-        watchdog_budgets=watchdog_budgets,
-        watchdog_source=watchdog_source,
-    )
-    fig.text(
-        0.995, 0.5, stats_text,
-        transform=fig.transFigure,
-        fontsize=7, fontfamily='monospace',
-        verticalalignment='center', horizontalalignment='right',
-        bbox=dict(boxstyle='round,pad=0.5', facecolor='#f0f0f0',
-                  edgecolor='#cccccc', alpha=0.9),
-    )
-
-    # Global state legend.
-    legend_patches = [
-        Patch(color=c, alpha=0.4, label=s)
-        for s, c in STATE_COLORS.items() if s not in INACTIVE_STATES
-    ]
-    apply_standard_figure_layout(
-        fig,
-        title='Control-Loop Health - Timing & System Diagnostics',
-        legend_handles=legend_patches,
-        right=0.80,
-    )
+    fig = build_figure(data, profile=load_profile_snapshot(filepath), loop_hz=loop_hz)
 
     if args.out is not None:
         args.out.parent.mkdir(parents=True, exist_ok=True)
@@ -362,6 +135,87 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
         help="Save the figure as PNG instead of opening an interactive window.",
     )
     return parser.parse_args(argv)
+
+
+# =================================================================
+# Figure
+# =================================================================
+
+def build_figure(data: dict, *, profile: dict | None = None, loop_hz: float) -> plt.Figure:
+    """Render the loop-health dashboard and return the figure.
+
+    Args:
+        data: Telemetry columns from ``_read_csv``, with at least one row.
+        profile: Parsed ``profile.json`` with the watchdog limits, if there is one.
+        loop_hz: Target loop frequency in Hz.
+    """
+    watchdog_budgets, watchdog_source = _watchdog_budgets_from_profile(profile, loop_hz=loop_hz)
+    target_dt_ms = 1000.0 / loop_hz
+    window_frames = max(1, round(loop_hz))  # 1 s window
+    dt_ms = [v * 1000.0 for v in data["dt_raw"]]
+    jitter_ms = _rolling_std(dt_ms, window=window_frames)
+
+    sim_age_ms = data["sim_age_ms"]
+    if "sim_age_ms" not in data["_present_columns"]:
+        # Fallback for runs that pre-date the ``sim_age_ms`` column:
+        # derive age from ``sim_update_seq`` stagnation × dt. We rely on
+        # column presence (not "all values are zero") so that a quiet
+        # in-process run that legitimately reports ``0.0 ms`` is not
+        # silently overwritten with the seq-derived approximation.
+        sim_age_ms = _derive_sim_age_ms(
+            data["sim_update_seq"], data["dt"], loop_hz=loop_hz,
+        )
+
+    has_ffbq = "ffbq_updates" in data["_present_columns"]
+
+    fig, axes = _make_axes(has_ffbq)
+    ax_period, ax_hist, ax_miss, ax_sim, ax_wd = axes[:5]
+    if fig.canvas.manager is not None:
+        fig.canvas.manager.set_window_title("Loop Health - Timing & System Diagnostics")
+
+    # Every panel except the histogram has a time axis.
+    state_blocks = compute_state_blocks(data["times"], data["states"])
+    for ax in axes:
+        if ax is not ax_hist:
+            apply_state_background(ax, state_blocks)
+
+    _panel_period(ax_period, data, dt_ms, jitter_ms, target_dt_ms)
+    _panel_period_histogram(ax_hist, dt_ms, target_dt_ms)
+    _panel_deadline_misses(ax_miss, data, window_frames)
+    _panel_sim_age(ax_sim, data, sim_age_ms)
+    _panel_watchdog(ax_wd, data, watchdog_budgets)
+    if has_ffbq:
+        _panel_ffb_updates(axes[5], data)
+    axes[-1].set_xlabel('Time (s)', fontweight='bold', fontsize=12)
+
+    stats_text = _build_stats_text(
+        data=data, dt_ms=dt_ms, jitter_ms=jitter_ms,
+        target_dt_ms=target_dt_ms, target_loop_hz=loop_hz,
+        sim_age_ms=sim_age_ms,
+        has_ffbq=has_ffbq,
+        watchdog_budgets=watchdog_budgets,
+        watchdog_source=watchdog_source,
+    )
+    fig.text(
+        0.995, 0.5, stats_text,
+        transform=fig.transFigure,
+        fontsize=7, fontfamily='monospace',
+        verticalalignment='center', horizontalalignment='right',
+        bbox=dict(boxstyle='round,pad=0.5', facecolor='#f0f0f0',
+                  edgecolor='#cccccc', alpha=0.9),
+    )
+
+    legend_patches = [
+        Patch(color=c, alpha=0.4, label=s)
+        for s, c in STATE_COLORS.items() if s not in INACTIVE_STATES
+    ]
+    apply_standard_figure_layout(
+        fig,
+        title='Control-Loop Health - Timing & System Diagnostics',
+        legend_handles=legend_patches,
+        right=0.80,
+    )
+    return fig
 
 
 def _make_axes(has_ffbq: bool):
@@ -406,6 +260,145 @@ def _make_axes(has_ffbq: bool):
         plt.setp(ax.get_xticklabels(), visible=False)
 
     return fig, axes
+
+
+# =================================================================
+# Panels
+# =================================================================
+
+def _panel_period(
+    ax, data: dict, dt_ms: list[float], jitter_ms: list[float], target_dt_ms: float,
+) -> None:
+    """Loop period over time, with its jitter on the right axis."""
+    t = data["times"]
+    ax.plot(t, dt_ms, color='#1f77b4', lw=0.8, label='dt_raw (ms)', alpha=0.85)
+    ax.axhline(target_dt_ms, color='black', linewidth=1.0,
+               linestyle='--', label=f'target {target_dt_ms:.2f} ms')
+    # Mark the cycles where the loop replaced the measured dt with the
+    # nominal value (debugger pauses, scheduler hiccups).
+    clamped_t = [t[i] for i, c in enumerate(data["dt_clamped"]) if c]
+    clamped_y = [dt_ms[i] for i, c in enumerate(data["dt_clamped"]) if c]
+    if clamped_t:
+        ax.scatter(clamped_t, clamped_y, color='red', marker='x',
+                   s=22, zorder=5, label=f'clamped ({len(clamped_t)})')
+    ax.set_ylabel('Loop period (ms)', fontweight='bold')
+    ax.legend(loc='upper left', fontsize=8)
+    ax.grid(True, alpha=0.3)
+
+    ax_jitter = ax.twinx()
+    ax_jitter.plot(t, jitter_ms, color='#ff7f0e', lw=1.0, alpha=0.7,
+                   label='jitter (1 s sd)')
+    ax_jitter.set_ylabel('Jitter (ms)', color='#ff7f0e', fontweight='bold')
+    ax_jitter.legend(loc='upper right', fontsize=8)
+
+
+def _panel_period_histogram(ax, dt_ms: list[float], target_dt_ms: float) -> None:
+    """Histogram of the loop period with percentiles."""
+    # Tight x-range: p01 .. p99 so outliers don't compress the bulk. This also
+    # removes the outlier bars that would otherwise need a log scale.
+    x_lo = _percentile(dt_ms, 1.0)
+    x_hi = _percentile(dt_ms, 99.0)
+    margin = max(0.1, (x_hi - x_lo) * 0.15)
+    x_range = (x_lo - margin, x_hi + margin)
+    ax.hist(dt_ms, bins=20, range=x_range,
+            color='#1f77b4', alpha=0.75,
+            edgecolor='#0b3d61', linewidth=0.5)
+    ax.axvline(target_dt_ms, color='black', linestyle='--',
+               linewidth=1.0, label=f'target {target_dt_ms:.2f}')
+    for pct, color in ((50, '#2ca02c'), (95, '#ff7f0e'), (99, '#d62728')):
+        value = _percentile(dt_ms, pct)
+        ax.axvline(value, color=color, linewidth=1.2, label=f'p{pct} {value:.2f}')
+    ax.set_xlim(x_range)
+    ax.set_xlabel('Loop period (ms)', fontweight='bold')
+    ax.set_ylabel('Frame count', fontweight='bold')
+    ax.set_title('Loop-period histogram (p1\u2013p99)',
+                 fontsize=9, fontweight='bold')
+    ax.legend(loc='upper right', fontsize=7)
+    ax.grid(True, alpha=0.3)
+
+
+def _panel_deadline_misses(ax, data: dict, window_frames: int) -> None:
+    """Deadline misses: rolling over ``window_frames`` (1 s) and cumulative."""
+    t = data["times"]
+    miss_per_cycle = _diff_clipped_to_01(data["loop_deadline_misses"])
+    miss_rolling_pct = [
+        100.0 * v for v in _rolling_mean(miss_per_cycle, window=window_frames)
+    ]
+    ax.plot(t, miss_rolling_pct, color='#d62728', lw=1.2,
+            label='miss rate (1 s rolling)', alpha=0.9)
+    ax.axhline(1.0, color='#f39c12', linewidth=0.8,
+               linestyle=':', label='1 % warn')
+    ax.axhline(5.0, color='#e74c3c', linewidth=0.8,
+               linestyle=':', label='5 % crit')
+    ax.fill_between(t, miss_rolling_pct, alpha=0.15, color='#d62728')
+    ax.set_ylabel('Miss rate (%)', fontweight='bold')
+    ax.legend(loc='upper left', fontsize=8)
+    ax.grid(True, alpha=0.3)
+
+    ax_cumulative = ax.twinx()
+    ax_cumulative.plot(t, data["loop_miss_rate_pct"], color='#7f7f7f',
+                       lw=1.0, alpha=0.7, label='cumulative miss %')
+    ax_cumulative.set_ylabel('Cumulative (%)', color='#7f7f7f', fontweight='bold')
+    ax_cumulative.legend(loc='upper right', fontsize=8)
+
+
+def _panel_sim_age(ax, data: dict, sim_age_ms: list[float]) -> None:
+    """Age of the simulator data and of the commands, with the stale limit."""
+    t = data["times"]
+    ax.plot(t, sim_age_ms, color='#2ca02c', lw=1.0,
+            label='sim_age_ms', alpha=0.9)
+    if "sim_cmd_queue_age_ms" in data["_present_columns"]:
+        ax.plot(t, data["sim_cmd_queue_age_ms"], color='#9467bd',
+                lw=0.9, alpha=0.85, label='cmd queue age')
+    if "sim_snapshot_age_at_cmd_ms" in data["_present_columns"]:
+        ax.plot(t, data["sim_snapshot_age_at_cmd_ms"], color='#ff7f0e',
+                lw=0.9, alpha=0.85, label='snapshot age @ cmd')
+    ax.axhline(_SIM_STALE_TIMEOUT_MS, color='red', linewidth=0.8,
+               linestyle='--',
+               label=f'stale > {_SIM_STALE_TIMEOUT_MS:.0f} ms')
+    ax.fill_between(t, sim_age_ms, alpha=0.10, color='#2ca02c')
+    ax.set_ylabel('Sim age (ms)', fontweight='bold')
+    ax.legend(loc='upper left', fontsize=8)
+    ax.grid(True, alpha=0.3)
+
+    ax_active = ax.twinx()
+    ax_active.plot(t, data["sim_is_active"], color='#17becf', lw=1.0,
+                   alpha=0.5, drawstyle='steps-post', label='sim_is_active')
+    ax_active.set_ylim(-0.1, 1.5)
+    ax_active.set_ylabel('is_active', color='#17becf', fontweight='bold')
+    ax_active.legend(loc='upper right', fontsize=8)
+
+
+def _panel_watchdog(ax, data: dict, watchdog_budgets: dict[str, tuple[str, int]]) -> None:
+    """Remaining budget of each watchdog counter; 0 % means that the check triggers."""
+    for (col, (label, max_cycles)), color in zip(watchdog_budgets.items(), _WD_COLORS):
+        if max_cycles <= 0:
+            continue
+        budget = [
+            max(0.0, 100.0 * (1.0 - v / max_cycles)) for v in data[col]
+        ]
+        ax.plot(data["times"], budget, color=color, lw=1.0, alpha=0.85, label=label)
+    ax.axhline(0.0, color='red', linewidth=1.0, linestyle='--',
+               alpha=0.6, label='trigger')
+    ax.axhline(100.0, color='gray', linewidth=0.5, linestyle=':')
+    ax.set_ylim(-5, 110)
+    ax.set_ylabel('Budget remaining (%)', fontweight='bold')
+    ax.legend(loc='lower left', ncol=4, fontsize=7)
+    ax.grid(True, alpha=0.3)
+
+
+def _panel_ffb_updates(ax, data: dict) -> None:
+    """Effects sent to the wheel per cycle."""
+    t = data["times"]
+    ax.plot(t, data["ffbq_updates"], color='#9467bd', lw=0.8,
+            alpha=0.85, drawstyle='steps-post',
+            label='ffbq_updates / cycle')
+    ax.fill_between(t, data["ffbq_updates"], alpha=0.15,
+                    color='#9467bd', step='post')
+    ax.set_ylim(-0.2, 5.5)
+    ax.set_ylabel('FFB updates', fontweight='bold')
+    ax.legend(loc='upper left', fontsize=8)
+    ax.grid(True, alpha=0.3)
 
 
 # =================================================================
@@ -740,22 +733,6 @@ def _derive_sim_age_ms(
             prev_seq = seqs[i]
         out.append(age_s * 1000.0)
     return out
-
-
-def _hist_counts(values: list[float], bins: int) -> list[int]:
-    """Cheap histogram-count helper used to decide the y-scale."""
-    if not values:
-        return [0]
-    lo = min(values)
-    hi = max(values)
-    if hi <= lo:
-        return [len(values)]
-    width = (hi - lo) / bins
-    counts = [0] * bins
-    for v in values:
-        idx = min(bins - 1, int((v - lo) / width))
-        counts[idx] += 1
-    return counts
 
 
 def _pct(numerator: float, denominator: float) -> float:
