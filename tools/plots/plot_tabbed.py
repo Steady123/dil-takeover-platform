@@ -48,6 +48,7 @@ from __future__ import annotations
 import argparse
 import importlib
 import sys
+import tempfile
 from collections.abc import Callable
 from contextlib import contextmanager
 from pathlib import Path
@@ -78,6 +79,7 @@ _PLOTTERS: list[tuple[str, str]] = [
     ("Fault Response",    "tools.plots.plot_fault_response"),
     ("Re-Engage Deep",    "tools.plots.plot_re_engage_deep"),
 ]
+_ALWAYS_SAVING_PLOTTER = "tools.plots.plot_fault_response"
 
 
 # =================================================================
@@ -209,7 +211,14 @@ def build_tabs(filepath: str | Path) -> list[TabEntry]:
     target = str(filepath)
     tabs: list[TabEntry] = []
     for label, module_name in _PLOTTERS:
-        figs = _collect_figures_for(module_name, target)
+        with tempfile.TemporaryDirectory() as scratch:
+            # This plotter always saves a file, by default into the run directory.
+            # Viewing must not change the recording.
+            extra = (
+                ["--out", str(Path(scratch) / "fault_response.png")]
+                if module_name == _ALWAYS_SAVING_PLOTTER else []
+            )
+            figs = _collect_figures_for(module_name, [target, *extra])
         if not figs:
             tabs.append((label, None, "no figure produced (empty/idle run?)"))
             continue
@@ -221,15 +230,15 @@ def build_tabs(filepath: str | Path) -> list[TabEntry]:
     return tabs
 
 
-def _collect_figures_for(module_name: str, target: str) -> list[plt.Figure]:
-    """Invoke ``module_name.main([target])`` and return any new figures."""
+def _collect_figures_for(module_name: str, argv: list[str]) -> list[plt.Figure]:
+    """Invoke ``module_name.main(argv)`` and return any new figures."""
     module = importlib.import_module(module_name)
     main_fn: Callable[[list[str]], int] = module.main
 
     before = set(plt.get_fignums())
     with _silenced_show():
         try:
-            main_fn([target])
+            main_fn(argv)
         except SystemExit as exc:  # pragma: no cover - defensive
             print(
                 f"plot_tabbed: {module_name} raised SystemExit({exc.code}); "

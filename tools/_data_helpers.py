@@ -8,7 +8,7 @@ from __future__ import annotations
 import csv
 from pathlib import Path
 
-from core.enums import SystemState
+from core.enums import MANUAL_STATES, SystemState
 
 # =================================================================
 # CSV loading
@@ -29,6 +29,58 @@ def read_csv_rows(path: Path) -> list[dict[str, str]]:
             return list(csv.DictReader(fh))
     except OSError:
         return []
+
+# =================================================================
+# Events
+# =================================================================
+
+# States in which the driver steers.
+DRIVER_STATES: frozenset[str] = frozenset({state.value for state in MANUAL_STATES})
+
+
+def align_event_times(
+    events: list[dict[str, str]], rows: list[dict[str, str]],
+) -> list[dict[str, str]]:
+    """Return the events with the ``time`` of the telemetry row of the same frame.
+
+    Recordings with ``events_schema_version`` 1 use a separate clock for
+    ``events.csv``, so event times must not be compared with telemetry times.
+    Events without a matching row keep their time.
+    """
+    time_by_frame = {row["frame"]: row["time"] for row in rows if row.get("frame") and row.get("time")}
+    return [{**ev, "time": time_by_frame.get(ev.get("frame") or "", ev.get("time", ""))} for ev in events]
+
+
+def manual_phase_durations(events: list[dict[str, str]]) -> tuple[list[float], int]:
+    """Measure how long the driver steered after each takeover.
+
+    A phase starts with a ``takeover_start`` event in a driver state and ends
+    with the first ``state_change`` to a state in which the driver does not
+    steer, normally ``RE_ENGAGING``. ``takeover_end`` is not used: it only marks
+    the end of the detector pulse, one cycle after the start.
+
+    Returns:
+        Durations of the finished phases in s, and the number of phases that
+        were still running at the end of the recording.
+    """
+    durations: list[float] = []
+    start: float | None = None
+    state = ""
+    for ev in events:
+        kind = ev.get("kind")
+        try:
+            t = float(ev.get("time") or "")
+        except ValueError:
+            continue
+        if kind == "state_change":
+            state = (ev.get("details") or "").split("->")[-1]
+            if start is not None and state not in DRIVER_STATES:
+                durations.append(t - start)
+                start = None
+        elif kind == "takeover_start" and start is None and state in DRIVER_STATES:
+            start = t
+    return durations, int(start is not None)
+
 
 # =================================================================
 # Inactive-state filtering
