@@ -24,7 +24,6 @@ The phases are the steps of one cycle in
 | `flags` (`SystemFlags`) | several, see below | orchestrate, watchdog |
 | `strategy_debug` | active strategy, then the fault-injector values, then `GearShiftController` | orchestrate |
 | `takeover_debug` | takeover detector | orchestrate |
-| `watchdog_debug` | `SafetyWatchdog` | watchdog |
 
 `reset_flags()` empties `strategy_debug` and `takeover_debug` at the start of every
 cycle. The PID and the steering-feel model **replace** the `strategy_debug`
@@ -66,4 +65,4 @@ The mock simulator fills only the last two.
 - Debug values reach `telemetry.csv` automatically:
   - `strategy_debug["x"]` becomes the column `dbg_x`,
   - `takeover_debug["to_x"]` keeps its name, so include the prefix yourself,
-  - `wd_*` columns come from `SafetyWatchdog.snapshot()`, not from `watchdog_debug`.
+  - `wd_*` columns come from `SafetyWatchdog.snapshot()`.

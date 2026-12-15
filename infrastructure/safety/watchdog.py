@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from config.hardware_config import HardwareConfig
 from config.run_profile import WatchdogConfig
 from core.context import ControlLoopContext
-from core.enums import SafetyFault, SystemState, TakeoverLevel
+from core.enums import AUTO_STATES, SafetyFault, SystemState, TakeoverLevel
 from core.results import ControlCommand
 
 
@@ -36,11 +36,14 @@ class SafetyWatchdog:
         self._max_wheel_half_deg = HardwareConfig.MAX_WHEEL_ROTATION_DEG / 2.0
 
         # --- Consecutive-event counters ---
-        self._loop_overrun_count: int = 0
-        self._stale_sim_count: int = 0
-        self._endstop_count: int = 0
-        self._stall_count: int = 0
-        self._mismatch_count: int = 0
+        # Counters driven by ``_sustained()``. The keys are telemetry names.
+        self._sustained_counts: dict[str, int] = {
+            "loop_overrun_count": 0,
+            "stale_sim_count": 0,
+            "endstop_count": 0,
+            "stall_count": 0,
+            "mismatch_count": 0,
+        }
         self._runaway_count: int = 0
         self._stuck_fault_count: int = 0
 
@@ -63,11 +66,7 @@ class SafetyWatchdog:
     def snapshot(self) -> dict[str, int]:
         """Return the consecutive-event counters as ``{name: value}``."""
         return {
-            "loop_overrun_count": self._loop_overrun_count,
-            "stale_sim_count": self._stale_sim_count,
-            "endstop_count": self._endstop_count,
-            "stall_count": self._stall_count,
-            "mismatch_count": self._mismatch_count,
+            **self._sustained_counts,
             "runaway_count": self._runaway_count,
             "stuck_fault_count": self._stuck_fault_count,
             "fault_count": self._fault_count,
@@ -101,7 +100,7 @@ class SafetyWatchdog:
             torque=torque,
             angle=angle,
             velocity=velocity,
-            is_auto=state in (SystemState.AUTOMATED_DRIVING, SystemState.RE_ENGAGING),
+            is_auto=state in AUTO_STATES,
             # Driver intervention: takeover detected OR soft-accel active.
             # In that case C1 and C2 are not meaningful, because the PID
             # is correctly pushing AGAINST the driver's motion.
@@ -115,6 +114,8 @@ class SafetyWatchdog:
         # Priority order: A1 (loop timing) -> A2 (stale sim) -> B1
         # (torque limit, immediate) -> B2 (endstop) -> B3 (anti-pinch) ->
         # C1 (direction) -> C2 (runaway) -> C3 (stuck-in-fault).
+        # The first fault ends the evaluation, so the counters of the later
+        # checks, C3 included, keep their value in that cycle; they are not reset.
         if (
             self._check_loop_overrun(context, gate)
             or self._check_stale_simulator(context, gate)
@@ -159,38 +160,27 @@ class SafetyWatchdog:
         self, context: ControlLoopContext, gate: _GateContext
     ) -> bool:
         """A1: Loop-timing overrun. Active in every state after the first cycle."""
-        if not self._first_cycle and context.dt_raw > gate.cfg.max_loop_dt_s:
-            self._loop_overrun_count += 1
-        else:
-            self._loop_overrun_count = 0
-
-        if self._loop_overrun_count >= gate.cfg.loop_overrun_max_cycles:
-            self._trigger(context, SafetyFault.LOOP_OVERRUN)
-            return True
-        return False
+        overrun = not self._first_cycle and context.dt_raw > gate.cfg.max_loop_dt_s
+        return self._sustained(
+            context, "loop_overrun_count", overrun,
+            gate.cfg.loop_overrun_max_cycles, SafetyFault.LOOP_OVERRUN,
+        )
 
     def _check_stale_simulator(
         self, context: ControlLoopContext, gate: _GateContext
     ) -> bool:
         """A2: Frozen ``update_seq`` (or stale wall-clock) in AUTO states."""
-        if gate.is_auto:
-            cfg = gate.cfg
-            seq_changed = context.sim.update_seq != self._prev_sim_seq
-            sample_too_old = (
-                cfg.max_sample_age_s > 0.0
-                and context.sim.sample_age_s > cfg.max_sample_age_s
-            )
-            if not self._first_cycle and (not seq_changed or sample_too_old):
-                self._stale_sim_count += 1
-            else:
-                self._stale_sim_count = 0
-        else:
-            self._stale_sim_count = 0
-
-        if self._stale_sim_count >= gate.cfg.stale_sim_max_cycles:
-            self._trigger(context, SafetyFault.STALE_SIMULATOR)
-            return True
-        return False
+        cfg = gate.cfg
+        seq_frozen = context.sim.update_seq == self._prev_sim_seq
+        sample_too_old = (
+            cfg.max_sample_age_s > 0.0
+            and context.sim.sample_age_s > cfg.max_sample_age_s
+        )
+        stale = gate.is_auto and not self._first_cycle and (seq_frozen or sample_too_old)
+        return self._sustained(
+            context, "stale_sim_count", stale,
+            cfg.stale_sim_max_cycles, SafetyFault.STALE_SIMULATOR,
+        )
 
     def _check_torque_exceeded(
         self, context: ControlLoopContext, gate: _GateContext
@@ -211,62 +201,44 @@ class SafetyWatchdog:
             (gate.angle > 0 and gate.torque > 0)
             or (gate.angle < 0 and gate.torque < 0)
         )
-
-        if at_endstop and torque_towards_stop and abs(gate.torque) > 0:
-            self._endstop_count += 1
-        else:
-            self._endstop_count = 0
-
-        if self._endstop_count >= gate.cfg.endstop_max_cycles:
-            self._trigger(context, SafetyFault.TORQUE_AT_ENDSTOP)
-            return True
-        return False
+        return self._sustained(
+            context, "endstop_count", at_endstop and torque_towards_stop,
+            gate.cfg.endstop_max_cycles, SafetyFault.TORQUE_AT_ENDSTOP,
+        )
 
     def _check_torque_vs_stall(
         self, context: ControlLoopContext, gate: _GateContext
     ) -> bool:
         """B3: Anti-pinch — high torque against a stalled wheel in AUTO states."""
-        if gate.is_auto:
-            cfg = gate.cfg
-            high_torque = abs(gate.torque) > cfg.stall_torque_threshold
-            low_velocity = abs(gate.velocity) < cfg.stall_velocity_threshold
-            if high_torque and low_velocity:
-                self._stall_count += 1
-            else:
-                self._stall_count = 0
-        else:
-            self._stall_count = 0
-
-        if self._stall_count >= gate.cfg.stall_max_cycles:
-            self._trigger(context, SafetyFault.TORQUE_VS_STALL)
-            return True
-        return False
+        cfg = gate.cfg
+        # Pinch protection: unlike C1 and C2, a driver intervention does not
+        # reset this check.
+        stalled = (
+            gate.is_auto
+            and abs(gate.torque) > cfg.stall_torque_threshold
+            and abs(gate.velocity) < cfg.stall_velocity_threshold
+        )
+        return self._sustained(
+            context, "stall_count", stalled,
+            cfg.stall_max_cycles, SafetyFault.TORQUE_VS_STALL,
+        )
 
     def _check_torque_direction_mismatch(
         self, context: ControlLoopContext, gate: _GateContext
     ) -> bool:
         """C1: Torque and wheel velocity sustainedly opposed in AUTO states."""
-        if gate.is_auto and not gate.driver_intervening:
-            cfg = gate.cfg
-            significant_torque = abs(gate.torque) > cfg.mismatch_torque_threshold
-            significant_velocity = abs(gate.velocity) > cfg.mismatch_velocity_threshold
-            direction_opposed = (
-                significant_torque
-                and significant_velocity
-                and math.copysign(1.0, gate.torque)
-                != math.copysign(1.0, gate.velocity)
-            )
-            if direction_opposed:
-                self._mismatch_count += 1
-            else:
-                self._mismatch_count = 0
-        else:
-            self._mismatch_count = 0
-
-        if self._mismatch_count >= gate.cfg.mismatch_max_cycles:
-            self._trigger(context, SafetyFault.TORQUE_DIRECTION_MISMATCH)
-            return True
-        return False
+        cfg = gate.cfg
+        direction_opposed = (
+            gate.is_auto
+            and not gate.driver_intervening
+            and abs(gate.torque) > cfg.mismatch_torque_threshold
+            and abs(gate.velocity) > cfg.mismatch_velocity_threshold
+            and math.copysign(1.0, gate.torque) != math.copysign(1.0, gate.velocity)
+        )
+        return self._sustained(
+            context, "mismatch_count", direction_opposed,
+            cfg.mismatch_max_cycles, SafetyFault.TORQUE_DIRECTION_MISMATCH,
+        )
 
     def _check_runaway_angle(
         self, context: ControlLoopContext, gate: _GateContext
@@ -347,6 +319,26 @@ class SafetyWatchdog:
     # Private
     # =================================================================
 
+    def _sustained(
+        self,
+        context: ControlLoopContext,
+        name: str,
+        condition: bool,
+        limit: int,
+        fault: SafetyFault,
+    ) -> bool:
+        """Count consecutive cycles with ``condition``; trigger ``fault`` at ``limit``.
+
+        The counter is not reset at the limit, so the fault is triggered again
+        in every further cycle in which the condition holds.
+        """
+        count = self._sustained_counts[name] + 1 if condition else 0
+        self._sustained_counts[name] = count
+        if count >= limit:
+            self._trigger(context, fault)
+            return True
+        return False
+
     def _trigger(
         self,
         context: ControlLoopContext,
@@ -366,5 +358,3 @@ class SafetyWatchdog:
         self._prev_sim_seq = context.sim.update_seq
         self._prev_wheel_angle = context.wheel.angle
         self._first_cycle = False
-        # Publish counters on the context for observability (issue #2).
-        context.watchdog_debug = self.snapshot()

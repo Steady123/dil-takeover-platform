@@ -133,8 +133,6 @@ class ControlLoopContext:
 
         self.strategy_debug: dict[str, float | int | bool | str] = {}  # "dbg_" prefix
         self.takeover_debug: dict[str, float | int | bool] = {}
-        # Post-check watchdog counters; empty before the first watchdog tick.
-        self.watchdog_debug: dict[str, int] = {}
 
     def reset_flags(self) -> None:
         """Clear one-shot event flags at the start of a loop iteration."""
