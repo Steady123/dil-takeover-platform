@@ -21,6 +21,8 @@ the value could not be computed, for example because no such event occurred.
    recordings with `events_schema_version` 1, the two files have different clocks
    (see [`telemetry_columns.md`](telemetry_columns.md)). A `kpis.json` with
    `kpi_schema_version` 1 was computed without this step. Compute it again.
+   Up to version 2, `peak_heading_error_rad` also covered the time after the
+   fault. Compute these files again before you compare them with newer ones.
 3. **One fault per run.** Only the first injected fault, the first warning and
    the first takeover after the fault are evaluated.
 4. **`angle error`** always means
@@ -119,14 +121,15 @@ group is `{"fault_detected": false}`. All three fault modes (`ANGLE_OFFSET`,
 
 | Values | Window |
 |---|---|
-| Peaks, `smoothness_score`, `min_tlc_s` | Fault start to `fault_injection_end` |
-| `peak_heading_error_rad` | Fault start to end of file |
+| Peaks, `smoothness_score`, `min_tlc_s` | Fault start to `fault_injection_end` or recovery, whichever comes first. If neither occurs: to end of file |
 | First driver input, recovery | Fault start to end of file |
 | `baseline_*` | The 5 s before the fault start |
 
 An injected fault ends when the state leaves `AUTOMATED_DRIVING`, that is, at the
 takeover. The peaks therefore cover the phase **before** the driver corrects.
-Use the `intervention` group for the correction.
+The heading error of the evasive manoeuvre after the takeover is not part of
+`peak_heading_error_rad`. Use the `intervention` group for the correction; it
+has no key for the heading error.
 
 In the mode `DRIVER_OVERRIDE` the fault itself triggers the takeover and lasts
 one cycle. The `*_to_takeover_s` keys are `null`, because this takeover is not a
