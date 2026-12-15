@@ -1,329 +1,399 @@
 # Extending Guide
 
-This guide explains where new capabilities plug into the current runtime.
+How to add a setting, an algorithm, a backend, a display or a system state, and which steps fail without an error message when you skip them.
 
-The runtime flow is:
+Read [`system_tour.md`](system_tour.md) first; it explains one control cycle. How to submit your work is described in [`CONTRIBUTING.md`](../CONTRIBUTING.md).
 
-1. `main.py` parses `--profile` / `--dump-default-profile`.
-2. `config/run_profile/profile_io.py` loads or dumps the grouped `RunProfile` JSON schema.
-3. `application.app_builder.build()` validates the profile and constructs the selected runtime components.
-4. `application.control_loop.ControlLoop` runs at `SystemConfig.LOOP_HZ` and calls the orchestrator, safety layer, adapters, logging, and optional displays.
+## 1. Find your extension point
 
-The repository is best understood as a set of layered extension points rather than a single adapter pattern:
+A run is configured by a `RunProfile`. `application/app_builder.py` turns the profile into components, and `application/control_loop.py` calls them once per cycle.
 
-- **Profile and schema layer** – `config/run_profile/`
-- **Factory wiring** – `application/component_factories.py` and `application/app_builder.py`
-- **Domain orchestration** – `domain/orchestration/`
-- **Infrastructure adapters** – `infrastructure/hardware/` and `infrastructure/simulator/`
-- **Optional output/tooling** – live displays in `application/` and offline tools in `tools/`
+| You want to add | Base class | Put it in | Selector enum in `config/run_profile/backends.py` | Construct it in |
+|---|---|---|---|---|
+| A profile setting | - | `config/run_profile/` | - | its consumer, see section 2 |
+| An automated steering controller | `BaseControlStrategy` | `domain/algorithms/steering_control/` | `AutoControlStrategy` | `build_steering_control()` |
+| A steering-feel model | `BaseControlStrategy` | `domain/algorithms/steering_feel/` | `SteeringModel` | `build_steering_feel()` |
+| A takeover detector | `BaseTakeoverDetector` | `domain/algorithms/takeover_detection/` | `TakeoverStrategy` | `build_takeover_model()` |
+| A wheel backend | `BaseWheel` | `infrastructure/hardware/` | `WheelBackend` | `build_wheel()` |
+| A simulator backend | `BaseSimulator` | `infrastructure/simulator/` | `SimulatorBackend` | `build_simulator()` |
+| A display mode | `DisplaySink` protocol | `application/` | `DisplayMode` | `_build_display()` |
 
-For a codebase walkthrough, see [`docs/system_tour.md`](./system_tour.md). For parameter details, see [`docs/algorithms.md`](./algorithms.md) and [`config/run_profile/README.md`](../config/run_profile/README.md).
+The algorithm base classes are in `domain/algorithms/base.py`, `BaseWheel` in `infrastructure/hardware/base_wheel.py`, `BaseSimulator` in `infrastructure/simulator/base_sim.py`, and `DisplaySink` in `application/control_loop_runtime.py`. The `build_*` functions are in `application/component_factories.py`; `_build_display()` is in `application/app_builder.py`.
 
----
+Units and signs that every extension relies on:
 
-## 1. Before wiring a new capability
+| Quantity | Convention |
+|---|---|
+| Steering angles in the context | deg. `SteeringProcessor` negates the SDL2 axis, which grows to the right, so a positive wheel angle is a turn to the left |
+| Angular velocity | deg/s |
+| `ffb.constant_force` | Raw force-feedback units, not Nm; `HardwareConfig.MAX_SAFE_TORQUE_COMMAND` limits them to +/-32000. A positive value must move the wheel towards a larger angle |
+| `context.sim.vehicle_speed` | km/h |
+| Pedals | 0.0 to 1.0 |
+| `context.dt` | s; use this time step in filters and integrators |
 
-First decide what kind of extension you are adding.
+## 2. Adding a profile setting
 
-### Runtime-selectable extensions
+This is the one checklist for every new setting. The other sections refer to it.
 
-These are chosen through `RunProfile`, usually by enum selectors in `config/run_profile/backends.py` and factory branches in `application/component_factories.py`.
+| # | Step | If you skip it |
+|---|---|---|
+| 1 | Add the field with a default to its dataclass in `config/run_profile/`. Choose a default that keeps the present behavior, because stored profiles do not contain the new field. | Existing profiles change their behavior |
+| 2 | Give the default the right type. The JSON loader checks a value against the type of the default. | See the first table below |
+| 3 | Pass the value to its consumer, see the second table below. | **Silent:** the field loads and dumps, but has no effect |
+| 4 | If the field counts cycles (`*_cycles`) or is a limit per cycle, add it to `RunProfile.scaled_for_loop_hz()` in `config/run_profile/run_profile.py` and to `tests/config/test_loop_frequency_scaling.py`. Profile values refer to 100 Hz. | **Silent:** wrong duration when `SystemConfig.LOOP_HZ` is not 100 |
+| 5 | Only for a new field on `RunProfile` itself: add an entry to `_LAYOUT` in `config/run_profile/profile_io.py`, and add the name to the set in `test_grouped_layout_covers_all_run_profile_fields` (`tests/config/test_run_profile_io.py`). | Without the `_LAYOUT` entry the setting cannot be loaded from JSON and is missing in the dump. The test does **not** detect this, because it compares field names and never reads `_LAYOUT` |
+| 6 | Only for a new dataclass or enum: export it in `config/run_profile/__init__.py` (import and `__all__`). | `ImportError` in modules that import from `config.run_profile` |
+| 7 | Check ranges and combinations in `application/profile_validation.py`. | Unsafe values are accepted |
+| 8 | Document the field in [`config/run_profile/README.md`](../config/run_profile/README.md); algorithm parameters also in [`algorithms.md`](algorithms.md). | Nobody finds the setting |
+| 9 | Add tests: load a value that differs from the default, build the session with `build(profile)`, and check that the component received the value. | Steps 3 and 5 stay unchecked |
+| 10 | Run `python main.py --dump-default-profile` and find the new field in the output. | Same |
 
-- Autonomous steering controllers
-- Manual steering-feel models
-- Takeover detectors
-- Wheel backends
-- Simulator backends
-- Display modes
+New enum members and new fields inside an existing dataclass need no change in `profile_io.py`. The loader derives both automatically.
 
-### Internal helper layers
+**Step 2: what the loader accepts**
 
-These are not usually end-user selectors, but they often need updates when the behavior changes.
+| Default | Accepted JSON |
+|---|---|
+| `0.5`, `0.0` | any number, converted to `float` |
+| `0`, `10` | integers only; `0.5` is rejected. Write `0.0` if you mean a float |
+| `True`, `"text"`, an enum member | the same type; an enum by its string value |
+| `None`, a list | **anything, unchecked.** Validate the value in `profile_validation.py` |
 
-- `domain/orchestration/steering_orchestrator.py`
-- `domain/orchestration/state_machine.py`
-- `application/profile_validation.py`
-- `application/cluster_snapshot.py`
-- `application/control_loop.py`
+**Step 3: how values reach their consumer**
 
-If a feature must be configurable by experimenters, treat it as profile/schema work as well, not only as a class-level change.
+| Dataclass or field | Path to the consumer |
+|---|---|
+| `PIDConfig`, `ScheduledSteeringFeelConfig`, `ReEngageConfig`, `StateDwellConfig`, `TakeoverVibrationConfig`, `WatchdogConfig`, `SteeringFaultInjectionConfig`, `AudioCuesConfig` | The component receives the whole object. Read the new field there |
+| `ThresholdDetectorConfig` | Unpacked with `asdict()`. `ThresholdTakeoverModel` needs a field with the same name, otherwise building fails with a `TypeError` |
+| `MockSimConfig`, `CarMakerAdapterConfig` | Field by field in `build_simulator()`. Add the argument there |
+| `BlendingConfig`, `ManualWriteConfig`, `OrchestratorConfig` | Field by field in `SteeringOrchestrator.__init__()`. Add the argument there |
+| `cluster_host`, `cluster_port` | Field by field in `_build_display()` |
 
----
+`build()` gives the components a copy of the profile with scaled cycle counts (`runtime_profile`). `SessionComponents.profile` keeps the 100 Hz values, so do not read cycle counts from it.
 
-## 2. Profile-schema workstream for user-facing changes
-
-Any new user-configurable feature should be wired through the current grouped profile schema.
-
-Checklist:
-
-1. Add or extend the relevant config dataclass in `config/run_profile/`.
-2. If the feature is selectable, add or extend the enum in `config/run_profile/backends.py`.
-3. Add the field to `config/run_profile/run_profile.py`.
-4. If you added a *new section/field on `RunProfile`* (rather than extending an existing dataclass), add one entry for it to the `_LAYOUT` spec in `config/run_profile/profile_io.py`. Fields inside existing config dataclasses are picked up automatically — load/dump is derived from `dataclasses.fields()`.
-5. Update the user-facing schema reference in `config/run_profile/README.md`.
-6. Verify the new field appears correctly in `python main.py --dump-default-profile`.
-7. Review `application/profile_validation.py` when the feature is safety-sensitive, mode-dependent, or has recommended parameter ranges.
-
-Without these steps, the code may exist but still be unreachable or undocumented from the supported runtime entry points.
-
----
+**Renaming or removing a field** breaks every stored profile that contains it, because the loader rejects unknown fields and does not convert old ones. Raise `PROFILE_SCHEMA_VERSION` in `profile_io.py` and update the profiles in `examples/`. The profiles in `studies/` document a finished study and have to stay loadable and unchanged, so prefer adding a field.
 
 ## 3. New autonomous steering controller
 
-Use this path for a new `auto_control_strategy` implementation.
+Contract: `calculate(context) -> ControlCommand`, called once per cycle in `AUTOMATED_DRIVING` and `RE_ENGAGING`.
 
-Primary ownership:
+- Follow `context.sim.effective_target_angle`, not `target_angle`. Target mode, re-engage ramp and fault injection act on the effective target.
+- Only `ffb` is yours. The orchestrator and the pedal router overwrite `sim_steering_cmd`, `sim_accel_override`, `sim_accel_cmd` and `sim_brake_cmd` in every cycle, without a message.
+- `calculate()` runs only while `context.sim.is_active` is true. Otherwise the orchestrator sends zero force.
+- `reset_state()` is called when the state changes directly from a manual to an automated state. It is not called on a way through `IDLE` or `FAULT`, so the controller has to cope with old integrator or filter values there.
+- `TorqueBlender` ramps `constant_force` after each state change (`blending.torque_blend_time_s`). Do not add a second ramp for state changes.
+- Put debug values into `context.strategy_debug`. Each key becomes a `dbg_<key>` column in `telemetry.csv`.
 
-- Contract: `domain/algorithms/base.py` → `BaseControlStrategy`
-- Implementation location: `domain/algorithms/steering_control/`
-- Selector enum: `config/run_profile/backends.py` → `AutoControlStrategy`
-- Factory: `application/component_factories.py` → `build_steering_control()`
-- Runtime composition: `application/app_builder.py`
+Steps: controller class, config dataclass and `RunProfile` field (section 2), enum member, branch in `build_steering_control()`, export in the package `__init__.py`, tests. Section 4 shows all of them.
 
-Checklist:
+## 4. Worked example: a proportional controller
 
-1. Add the new controller under `domain/algorithms/steering_control/`.
-2. Implement `calculate(context) -> ControlCommand`.
-3. Override `reset_state()` if the controller stores integrators, filters, or previous-cycle state.
-4. Add the config dataclass and `RunProfile` field if the controller needs tuning parameters.
-5. Register the selector in `AutoControlStrategy`.
-6. Extend `build_steering_control()`.
-7. Update `profile_io.py` and `config/run_profile/README.md` if the controller is user-selectable.
-8. Add focused tests in `tests/domain/` and wiring tests in `tests/application/`.
+The example adds `P_CONTROLLER`, the smallest useful controller for automated driving. It is not part of the repository; follow it on a branch to learn the wiring.
 
-`SteeringOrchestrator` resets the auto-control strategy when a manual-state group transitions back into an auto-state group, so `reset_state()` must leave the controller safe for re-entry.
+**1. Parameters.** Append to `config/run_profile/algorithm_configs.py`:
 
----
+```python
+@dataclass
+class PAngleConfig:
+    """Parameters for :class:`PAngleController`."""
+    kp: float = 3000.0                  # force-feedback units per deg
+    max_output_torque: float = 12000.0  # force-feedback units
+```
 
-## 4. New steering-feel model
+**2. Controller.** Create `domain/algorithms/steering_control/p_angle_controller.py`:
 
-Use this path for a new manual-driving strategy.
+```python
+"""Proportional steering-angle controller."""
 
-Primary ownership:
+from dataclasses import dataclass
 
-- Contract: `domain/algorithms/base.py` → `BaseControlStrategy`
-- Implementation location: `domain/algorithms/steering_feel/`
-- Selector enum: `config/run_profile/backends.py` → `SteeringModel`
-- Factory: `application/component_factories.py` → `build_steering_feel()`
+from config.run_profile.algorithm_configs import PAngleConfig
+from core.context import ControlLoopContext
+from core.results import ControlCommand, FFBCommand
+from domain.algorithms.base import BaseControlStrategy
 
-Checklist:
 
-1. Add the model under `domain/algorithms/steering_feel/`.
-2. Return a `ControlCommand` that represents manual steering feel.
-3. Implement `reset_state()` when the model keeps runtime state.
-4. Add config, `RunProfile`, enum, factory, and profile-schema updates as needed.
-5. Add domain tests for torque behavior and application wiring tests when the selector changes.
+@dataclass
+class PAngleController(BaseControlStrategy):
+    """Turn the steering-angle error (deg) into a clamped wheel force."""
 
-In manual states, `SteeringOrchestrator` may forward `context.wheel.angle` back to the simulator depending on `RunProfile.manual_writes`, so check the interaction with `manual_writes` when changing manual-mode behavior.
+    cfg: PAngleConfig
 
----
+    def calculate(self, context: ControlLoopContext) -> ControlCommand:
+        """Run one cycle and return the force command."""
+        error_deg = context.sim.effective_target_angle - context.wheel.angle
+        limit = self.cfg.max_output_torque
+        force = max(-limit, min(limit, self.cfg.kp * error_deg))
+        context.strategy_debug.update({"error_angle": error_deg, "p_term": force})
+        return ControlCommand(ffb=FFBCommand(constant_force=force))
+```
 
-## 5. New takeover detector
+The controller stores nothing between cycles, so it needs no `reset_state()`.
 
-Use this path for a new `takeover_strategy` implementation.
+**3. Exports.** Change `domain/algorithms/steering_control/__init__.py` to:
 
-Primary ownership:
+```python
+"""Autonomous steering control: angle tracking."""
+from domain.algorithms.steering_control.p_angle_controller import PAngleController
+from domain.algorithms.steering_control.pid_angle_controller import PidAngleController
 
-- Contract: `domain/algorithms/base.py` → `BaseTakeoverDetector`
-- Implementation location: `domain/algorithms/takeover_detection/`
-- Selector enum: `config/run_profile/backends.py` → `TakeoverStrategy`
-- Factory: `application/component_factories.py` → `build_takeover_model()`
+__all__ = ["PAngleController", "PidAngleController"]
+```
 
-Checklist:
+In `config/run_profile/__init__.py`, add `PAngleConfig` to the import from `algorithm_configs` and to `__all__`.
 
-1. Add the detector under `domain/algorithms/takeover_detection/`.
-2. Implement `evaluate(context) -> None` and write the result into `context.flags`.
-3. Override `reset_state()` if the detector latches or filters internal state.
-4. Add config, `RunProfile`, enum, factory, and profile-schema updates as needed.
-5. Review `application/profile_validation.py` when detector thresholds interact with watchdog thresholds or restricted target modes.
-6. Add tests in `tests/domain/` for detection behavior and `tests/application/test_app_builder_wiring.py` when adding a new selectable detector.
+**4. Selector.** Add a member in `config/run_profile/backends.py`:
 
-Because takeover signals drive state transitions and safety behavior, detector changes should be reviewed together with `domain/orchestration/state_machine.py` and the watchdog assumptions documented in `application/profile_validation.py`.
+```python
+class AutoControlStrategy(Enum):
+    """Steering-angle control algorithm."""
+    PID_CONTROLLER = "PID_CONTROLLER"
+    P_CONTROLLER = "P_CONTROLLER"
+```
 
----
+**5. Profile field.** In `config/run_profile/run_profile.py`, import `PAngleConfig` and add below `pid`:
 
-## 6. New wheel backend
+```python
+    p_angle: PAngleConfig = field(default_factory=PAngleConfig)
+```
 
-Use this path for a new hardware adapter.
+**6. JSON layout.** Extend one line of `_LAYOUT` in `config/run_profile/profile_io.py`:
 
-Primary ownership:
+```python
+        "auto_control": {"strategy": "auto_control_strategy", "pid": "pid", "p_angle": "p_angle"},
+```
 
-- Contract: `infrastructure/hardware/base_wheel.py` → `BaseWheel`
-- Implementation location: `infrastructure/hardware/`
-- Selector enum: `config/run_profile/backends.py` → `WheelBackend`
-- Factory: `application/component_factories.py` → `build_wheel()`
+**7. Factory.** In `build_steering_control()` in `application/component_factories.py`, add above the final `raise`:
 
-Checklist:
+```python
+    if profile.auto_control_strategy == AutoControlStrategy.P_CONTROLLER:
+        from domain.algorithms.steering_control.p_angle_controller import PAngleController
 
-1. Add the backend under `infrastructure/hardware/`.
-2. Implement `wake_up_sensors()`, `update_context()`, `apply_command()`, and `shutdown()`.
-3. Populate `context.wheel`, `context.pedals`, and button-related state consistently with the current control loop.
-4. Add or reuse a mockable test seam when hardware-free tests are needed.
-5. Register the selector in `WheelBackend` and extend `build_wheel()`.
-6. Update `RunProfile`, `profile_io.py`, and `config/run_profile/README.md` if the selector or parameters are user-facing.
-7. Review `config/hardware_config.py` and `application/profile_validation.py` if the backend depends on setup-specific limits or routing.
+        return PAngleController(cfg=profile.p_angle)
+```
 
-If the backend exposes extra diagnostics, keep them compatible with the current runtime expectations such as `ffb_snapshot()`.
+**8. Tests.** Add `"p_angle"` to the set in `test_grouped_layout_covers_all_run_profile_fields`. Create `tests/domain/test_p_angle_controller.py`:
 
----
+```python
+from config.run_profile import PAngleConfig
+from core.context import ControlLoopContext
+from domain.algorithms.steering_control import PAngleController
 
-## 7. New simulator backend
 
-Use this path for a new simulator adapter.
+def test_force_follows_error_sign_and_is_clamped() -> None:
+    controller = PAngleController(cfg=PAngleConfig(kp=100.0, max_output_torque=500.0))
+    context = ControlLoopContext()
 
-Primary ownership:
+    context.sim.effective_target_angle = 2.0
+    assert controller.calculate(context).ffb.constant_force == 200.0
 
-- Contract: `infrastructure/simulator/base_sim.py` → `BaseSimulator`
-- Implementation location: `infrastructure/simulator/`
-- Selector enum: `config/run_profile/backends.py` → `SimulatorBackend`
-- Factory: `application/component_factories.py` → `build_simulator()`
+    context.sim.effective_target_angle = -90.0
+    assert controller.calculate(context).ffb.constant_force == -500.0
+```
 
-Checklist:
+Create `tests/application/test_p_angle_wiring.py`. This one test covers the enum, the layout and the factory:
 
-1. Add the adapter under `infrastructure/simulator/`.
-2. Implement `update_context()`, `apply_command()`, and `shutdown()`.
-3. Write simulator state into `context.sim` using the existing field conventions from `core/context.py`.
-4. Ensure `context.sim.update_seq` changes only when a fresh sample arrives.
-5. If the adapter has a worker thread, forward a worker-owned sequence counter instead of incrementing on every loop cycle.
-6. Register the selector in `SimulatorBackend` and extend `build_simulator()`.
-7. Update profile schema and docs for new user-facing selectors or parameters.
-8. Review `application/profile_validation.py` if timing, stale-data, or target-mode assumptions change.
+```python
+from application.app_builder import build
+from config.run_profile import profile_from_mapping
+from domain.algorithms.steering_control import PAngleController
 
-For threaded adapters, use the current CarMaker implementation as the reference shape for locking, snapshot ownership, and stale-sample handling.
 
----
+def test_profile_selects_and_configures_p_controller() -> None:
+    profile = profile_from_mapping(
+        {"algorithms": {"auto_control": {"strategy": "P_CONTROLLER", "p_angle": {"kp": 321.0}}}}
+    )
+    controller = build(profile).orchestrator.auto_control
 
-## 8. New display mode or cluster output change
+    assert isinstance(controller, PAngleController)
+    assert controller.cfg.kp == 321.0
+```
 
-Display work spans runtime wiring and UI payload mapping.
+**9. Run it on the mocks.** Save this as `p_controller.json` in the repository root, where git ignores JSON files:
 
-Primary ownership:
+```json
+{"algorithms": {"auto_control": {"strategy": "P_CONTROLLER"}}}
+```
 
-- Selector enum: `config/run_profile/backends.py` → `DisplayMode`
-- Profile fields: `config/run_profile/run_profile.py` and `config/run_profile/profile_io.py`
-- Runtime display wiring: `application/app_builder.py` → `_build_display()`
-- Cluster transport/update loop: `application/cluster_display.py`
-- UI payload schema: `application/cluster_snapshot.py`
-- Browser consumer: `cluster_ui/js/` (payload rendering in `render.js`, one script per widget, reconnect logic in `connection.js`) and `cluster_ui/css/`, loaded by the entry points `cluster_ui/index.html` and `cluster_ui/index_mirrored.html`
+Start it and stop with Ctrl+C after about ten seconds:
 
-Use this split:
+```bash
+python main.py --profile p_controller.json
+```
 
-- Change `application/app_builder.py` or `DisplayMode` when the runtime should choose a new sink or combination of sinks.
-- Change `application/cluster_display.py` when the publish cadence or server lifecycle changes.
-- Change `application/cluster_snapshot.py` when a new field is added to the WebSocket payload or an existing field is remapped.
-- Change `cluster_ui/js/render.js` or the widget script that shows the value when the browser needs to render new payload fields. Add a field with a fallback value to `DEFAULT_SNAPSHOT` in `cluster_ui/js/config.js`.
-- Both layouts share all scripts and stylesheets. The two entry points differ only by `<title>` and the body class (`layout-standard` or `layout-mirrored`), which `tests/cluster_ui/test_cluster_ui_layouts.py` enforces. A markup change, a new script or a new stylesheet therefore goes into both files.
+The state stays `AUTOMATED_DRIVING` while the mock simulator performs a lane change. Then add `"p_angle": {"kp": 300.0}` next to `"strategy"` and run it again. The wheel lags more than 10 deg behind the target, the takeover detector reads this as a driver intervention (`ABS_ANGLE`), and the state changes to `DRIVER_OVERRIDE` and then `MANUAL_DRIVING`. Controller and detector have to be tuned together.
 
-Checklist:
+**10. Document** the parameters (section 2, step 8).
 
-1. Decide whether the change is a new display selector, a new snapshot field, or both.
-2. Update `RunProfile`, `profile_io.py`, and `config/run_profile/README.md` for new display-facing config.
-3. Update `_build_display()` when a new sink or composition option is required.
-4. Update `ClusterSnapshotBuilder` when the UI needs new or remapped data.
-5. Add or update tests in `tests/application/test_build_display.py`, `tests/application/test_cluster_display.py`, and `tests/application/test_cluster_snapshot.py`, and the static checks in `tests/cluster_ui/` for browser changes.
+These gains were tried on the mock wheel only. Before you run a new controller on a real wheel, read [`infrastructure/hardware/README.md`](../infrastructure/hardware/README.md) and [`safety.md`](safety.md).
 
----
+## 5. New steering-feel model
 
-## 9. Adding a new system state
+Contract: the same base class as in section 3, called once per cycle in `MANUAL_DRIVING` and `DRIVER_OVERRIDE`.
 
-Add a new `SystemState` only when existing states cannot express the behavior. Prefer new algorithms or new orchestration helpers inside the current states when possible.
+- Only `ffb` is yours. The orchestrator sets `sim_steering_cmd` to the wheel angle, or to `None` when `manual_writes.manual_write_steering` is false. The pedal router sets the pedal commands.
+- `reset_state()` is called when the state changes directly from an automated to a manual state.
+- `TorqueBlender` does not forward `ffb.spring_deadband`, so setting it has no effect on the wheel.
+- `calculate()` also runs while the simulator data is stale. Handle old values in `context.sim` safely.
 
-Primary ownership:
+Steps: model class, config dataclass and `RunProfile` field (section 2), `_LAYOUT` entry under `steering_feel`, enum member, branch in `build_steering_feel()`, export, tests.
 
-- Enum and state groups: `core/enums.py`
-- Transition logic: `domain/orchestration/state_machine.py`
-- Strategy selection and reset behavior: `domain/orchestration/steering_orchestrator.py`
-- Transition blending: `domain/orchestration/steering_blender.py`
-- Run segmentation / lifecycle side effects: `application/control_loop.py` and `application/run_segmenter.py`
+## 6. New takeover detector
 
-### Current command flow
+Contract: `evaluate(context) -> None`, called in every cycle and in every state, before the state machine.
 
-`SteeringOrchestrator.step()` currently applies work in this order:
+| Write to `context.flags` | Effect |
+|---|---|
+| `takeover_detected` | `True` moves `AUTOMATED_DRIVING` to `DRIVER_OVERRIDE` |
+| `takeover_level` | `TakeoverLevel.HARD` together with `takeover_detected`. `TakeoverLevel.SOFT_ACCEL` without it: automation continues and the driver adds throttle |
+| `soft_accel_intensity` | 0.0 to 1.0, used with `SOFT_ACCEL` only |
+| `takeover_reason` | Value string of a `TakeoverReason` member, for telemetry and events. Add new reasons to this enum in `core/enums.py` |
 
-1. Target mapping
-2. Preview-only re-engage trajectory pass (using the current effective target)
-3. Takeover detection, button handling, pre-state-machine steering fault injection, and state-machine update
-4. Restore the live effective target, then apply the committed re-engage trajectory for the new state
-5. Post-state-machine steering fault injection that mutates control targets when enabled
-6. Strategy selection from `AUTO_STATES` / `MANUAL_STATES`
-7. Post-strategy finalisation pipeline:
-   - `PedalRouter`
-   - `GearShiftController`
-   - `TorqueBlender`
-   - `SteeringBlender`
-   - `TakeoverVibrationCue`
+- The flags are cleared at the start of every cycle, so write them in every cycle.
+- Report a takeover only in `AUTOMATED_DRIVING` and `RE_ENGAGING`. The state machine moves from `DRIVER_OVERRIDE` to `MANUAL_DRIVING` only when `takeover_detected` is false; a detector that keeps it true holds the system in `DRIVER_OVERRIDE`.
+- The orchestrator never calls `reset_state()` on a detector. Reset counters and filters inside `evaluate()` in all other states, as `ThresholdTakeoverModel` does.
+- Compare the wheel with `effective_target_angle`. The raw target would trigger during the re-engage ramp.
+- The detector has to react before the watchdog reports a driver intervention as a fault. `_validate_takeover_vs_watchdog()` in `application/profile_validation.py` checks this for `ThresholdDetectorConfig` only. Add the same check for your parameters; the background is in [`safety.md`](safety.md).
+- Put debug values into `context.takeover_debug`. Here the key itself must start with `to_`.
 
-Checklist:
+Steps: detector class, config dataclass and `RunProfile` field (section 2), `_LAYOUT` entry under `takeover`, enum member, branch in `build_takeover_model()`, export, tests for detection and for release back to `MANUAL_DRIVING`.
 
-1. Add the enum member in `core/enums.py`.
-2. Decide whether the new state belongs in `AUTO_STATES`, `MANUAL_STATES`, or neither.
-3. Update `StateMachine.update()` priority handling and any rejection/abort paths.
-4. Review `_get_raw_strategy_command()` and `_reset_strategies_on_transition()` in `SteeringOrchestrator`.
-5. Review `SteeringBlender` for transitions that should trigger steering-angle blending.
-6. Review any downstream helpers whose behavior depends on state groups or explicit state checks.
-7. Review run-segmentation and telemetry expectations if the new state should count as an active driving state.
+## 7. New wheel backend
 
-The `AUTO_STATES` / `MANUAL_STATES` grouping does more than routing: it also controls when strategies are reset and which transitions are treated as steering-mode changes.
+First check whether you need one. `SDL2Wheel` is a generic SDL2 adapter. For a rig with other device or pedal indices, add an entry to `_PEDAL_SETUPS` in `config/hardware_config.py` and a matching member to `HardwareSetupConfig` in `config/run_profile/hardware_setup_config.py`.
 
----
+| Method | What it has to do |
+|---|---|
+| `wake_up_sensors()` | Runs once before the loop. `SDL2Wheel` moves the wheel here with short force pulses. An exception aborts the start |
+| `update_context(context)` | Write `wheel.angle`, `velocity`, `acceleration`, `jerk`, and fill `pedals` and `buttons` |
+| `apply_command(command)` | Send `command.ffb` to the motor |
+| `shutdown()` | Switch off **all** forces and release the device |
+| `ffb_snapshot()` | Optional counters. Each key becomes an `ffbq_<key>` telemetry column |
 
-## 10. Logging and observability changes
+- Limit the force to `HardwareConfig.MAX_SAFE_TORQUE_COMMAND` and apply `INVERT_FFB_AXIS` yourself. `FFBManager` does both for the SDL2 wheel only, and the watchdog sees the command, not the output of your driver.
+- Check the sign first, with a small force: positive `constant_force` has to increase `wheel.angle`. With the wrong sign the controller pushes away from the target.
+- Derive the velocity from a filtered signal (`DirtyDerivativeFilter` in `infrastructure/hardware/input/signal_processing.py`). Detector, controller and watchdog use it.
+- `buttons.states` maps a button index to `True` or `False`. The indices have to match `HardwareConfig.BUTTON_MAP`, which defines the autopilot button, the emergency-stop button and the gear buttons. With other indices **the emergency-stop button does nothing**.
+- Both methods that run in the loop must not block: one cycle has 10 ms at 100 Hz. Read slow devices in a separate thread.
 
-Primary ownership:
+Steps: backend class, enum member, branch in `build_wheel()`, tests with a fake driver (example: `tests/infrastructure/test_hardware_setup.py`), then the bring-up in [`infrastructure/hardware/README.md`](../infrastructure/hardware/README.md).
 
-- Logging setup: `infrastructure/logging_setup.py`
-- Per-cycle logging: `application/control_loop.py`
-- Telemetry/event sinks: `infrastructure/telemetry/`
+## 8. New simulator backend
 
-Guidelines:
+| Method | What it has to do |
+|---|---|
+| `update_context(context)` | Copy the latest sample into `context.sim`. Called before the wheel is read |
+| `apply_command(command)` | Send the commands. `None` in a field means that the platform does not control this channel; release it |
+| `shutdown()` | Release all channels and disconnect |
+| `start_simulation(delay_s)` | Optional. Called once after wheel, seat relay, audio and display are ready |
+| `get_debug_info()` | Optional. The returned dictionary is printed after shutdown |
 
-1. Use `logging.getLogger(__name__)` in new modules.
-2. Reserve `print(...)` for operator-facing console UX during startup or shutdown.
-3. Do not attach handlers in feature modules; central setup owns handler configuration.
-4. Use `caplog` in tests for log assertions.
-5. If a feature introduces new telemetry or debug payloads, update the relevant logger/schema and add matching tests.
+The platform needs at least these fields of `context.sim`:
 
-For plot and offline-analysis impacts, also review [`tools/README.md`](../tools/README.md).
+| Field | Meaning |
+|---|---|
+| `target_angle`, `target_velocity` | Steering angle and velocity requested by the simulator, in deg and deg/s. The orchestrator derives the `effective_target_*` fields from them |
+| `status` | A value of `CarMakerSimStatus` in `core/enums.py`; map the states of your simulator to it. 0 and above allows driving, -6 causes `FAULT`, and with every other negative value the system does not start driving or returns to `IDLE` |
+| `is_active` | `True` only while the sample is fresh. While it is false, automated driving sends zero force and a re-engage request is rejected (`SIM_NOT_READY`) |
+| `update_seq` | Has to change only when a new sample has arrived. A counter that runs with the control loop **hides a frozen simulator from the watchdog** |
+| `sample_age_s` | Age of the sample in s |
+| `vehicle_speed` | km/h |
+| `distance_from_start_m` | m; triggers the steering-fault injection |
 
----
+Optional channels (lanes, speed limit, indicators, objects) stay `None` when the simulator does not provide them. The cluster display then uses fallback values.
 
-## 11. Testing guidance for extension work
+If reading or writing can block, use a worker thread and hand over complete snapshots. `infrastructure/simulator/carmaker/` is the reference: `carmaker_worker.py` owns the lock and the sequence counter, and `carmaker_simulator_adapter.py` copies the snapshot into the context.
 
-Prefer updating focused tests in the layer you touched.
+Steps: adapter class, config dataclass and `RunProfile` field (section 2), `_LAYOUT` entry under `simulators`, enum member, branch in `build_simulator()`, tests for fresh, stale and missing samples.
 
-### Common locations
+## 9. New display mode or cluster output change
 
-- `tests/domain/` – algorithms, orchestrator helpers, state machine, blenders, steering fault injection
-- `tests/application/` – app-builder wiring, CLI/profile entry points, display wiring, control-loop lifecycle, cluster snapshot/display/server
-- `tests/infrastructure/` – hardware adapters (FFB, input readers, seat relay), audio, watchdog, telemetry
-- `tests/config/` – profile load/dump, schema validation, and study profile consistency
-- `tests/cluster_ui/` – static checks of the cluster UI (shared entry points, warning text, WebSocket reconnect logic) and the Raspberry Pi setup helper
-- `tests/tools/` – offline analysis and plotting contracts when telemetry schema changes
+**New display mode.** Write a class with `update(context, command)` and `shutdown()`, add a `DisplayMode` member and a branch in `_build_display()`, and test it in `tests/application/test_build_display.py`. `update()` runs inside every control cycle, so limit the rate as `ClusterDisplay` does, and never block.
 
-### Typical follow-up expectations
+**New field in the cluster payload.** Three places belong together:
 
-- New profile fields: update `tests/config/test_run_profile_io.py`
-- New runtime selector: update `tests/application/test_app_builder_wiring.py`
-- New display behavior: update `tests/application/test_build_display.py` and cluster tests
-- New state transitions: update `tests/domain/test_state_machine.py` and `tests/domain/test_steering_orchestrator.py`
-- New orchestration helpers or pipeline changes: update the matching `tests/domain/` modules
+1. Add the field with a default to `ClusterSnapshot` in `application/cluster_snapshot.py`.
+2. Fill it in `ClusterSnapshotBuilder.build()`. Without this step the browser always receives the default.
+3. Render it in `cluster_ui/js/render.js` or in the script of the widget that shows it, and give it a value in `DEFAULT_SNAPSHOT` in `cluster_ui/js/config.js`. Both layouts load the same scripts.
 
-When adding a user-facing config field, always cover both serialization (`profile_io.py`) and runtime wiring (`app_builder` / factories).
+Tests: `tests/application/test_cluster_snapshot.py`, `tests/application/test_cluster_display.py`, `tests/application/test_cluster_server.py` and `tests/cluster_ui/`. The payload is described in [`cluster_ui/README.md`](../cluster_ui/README.md).
 
----
+## 10. Adding a new system state
 
-## 12. Contributor checklist
+A new state affects almost every component. First check whether an existing state with another algorithm solves the problem. The states and transitions are described in [`state_machine.md`](state_machine.md).
 
-Use this as a final pass before considering an extension complete.
+1. Add the member to `SystemState` in `core/enums.py`.
+2. Decide whether it belongs to `AUTO_STATES`, `MANUAL_STATES` or neither. The group selects the strategy, triggers its reset, and decides which transitions blend the steering angle. A state in neither group sends zero force.
+3. Add the transitions to `StateMachine` in `domain/orchestration/state_machine.py`. `_update_impl()` calls the handlers in priority order, and the first one that acts ends the evaluation for this cycle.
+4. Go through the table below. These places name single states instead of using the two groups, so a new state is left out without a message.
+5. Add tests to `tests/domain/test_state_machine.py` and `tests/domain/test_steering_orchestrator.py`, and update [`state_machine.md`](state_machine.md).
 
-- [ ] New class follows the right base contract (`BaseControlStrategy`, `BaseTakeoverDetector`, `BaseWheel`, or `BaseSimulator`)
-- [ ] `reset_state()` is implemented when runtime state exists
-- [ ] Selector enums are updated when the feature is runtime-selectable
-- [ ] `RunProfile` and grouped JSON schema are updated for user-facing config
-- [ ] `application/component_factories.py` and/or `application/app_builder.py` can construct the feature
-- [ ] `application/profile_validation.py` was reviewed for safety-sensitive or mode-dependent config
-- [ ] `config/run_profile/README.md` and any related docs were updated
-- [ ] Focused tests were added or updated in the affected layer
-- [ ] Display or tooling consumers were reviewed when payloads or telemetry changed
+| File | Depends on the state name | Effect if you do not add the new state |
+|---|---|---|
+| `domain/algorithms/takeover_detection/threshold_takeover_model.py` | `evaluate()`: `AUTOMATED_DRIVING`, `RE_ENGAGING` | **No takeover detection** |
+| `infrastructure/safety/watchdog.py` | `is_auto` in `monitor()`: `AUTOMATED_DRIVING`, `RE_ENGAGING` | **No check** for a stale simulator, a stalled wheel, the torque direction and a runaway wheel |
+| `domain/orchestration/pedal_router.py` | Pedals: `MANUAL_DRIVING`, `DRIVER_OVERRIDE`; soft throttle: `AUTOMATED_DRIVING` | Pedals do not reach the simulator |
+| `domain/orchestration/steering_orchestrator.py` | `_get_raw_strategy_command()`: special case for `RE_ENGAGING` | Default behavior of the state group |
+| `domain/orchestration/gear_shift_controller.py` | Accepts a shift only in `MANUAL_DRIVING` | Gear buttons do nothing |
+| `domain/orchestration/re_engage_setpoint_trajectory.py` | Ramp from a manual state to `RE_ENGAGING` | No ramp |
+| `domain/orchestration/takeover_vibration_cue.py` | `AUTOMATED_DRIVING` to `DRIVER_OVERRIDE` | No vibration |
+| `domain/orchestration/steering_fault_injector.py` | Faults only in `AUTOMATED_DRIVING`; reset in `INIT`, `IDLE` | An active fault ends |
+| `application/control_loop.py` | `_is_active_system_state()`: all except `INIT`, `IDLE` | The state is logged; exclude it here if it is an idle state |
+| `application/run_segmenter.py` | `_RECORDED_STATES` | A change from this state to `INIT` or `IDLE` does not close the run directory |
+| `infrastructure/hardware/seat_relay_controller.py` | `INIT`, `IDLE` re-arm the seat pulse, `FAULT` aborts it | A running pulse continues |
+| `infrastructure/telemetry/event_logger.py`, `infrastructure/telemetry/data_logger.py` | Start of `RE_ENGAGING`; rejections in `MANUAL_DRIVING` | Only the general `state_change` event |
+| `application/console_display.py` | Text for `RE_ENGAGING`, `FAULT` | Default text |
+| `application/cluster_snapshot.py`, `cluster_ui/js/` | Lanes, lead vehicle, gear, pedal gauge, autopilot status, warning triangle | The display shows the state as not automated |
+| `tools/plots/_state_colors.py`, `tools/_data_helpers.py` | Colors; inactive states | Grey fallback color, no legend entry |
+| `tools/analysis/compute_kpis.py`, `tools/plots/plot_run.py` and other plotters | State names as plain strings | Samples are missing in KPIs and plots |
 
-The goal of an extension is not only to add code, but to wire the new capability cleanly through profile selection, runtime composition, validation, tests, and contributor-facing documentation.
+Search for further places before you finish:
+
+```bash
+git grep -nE "AUTOMATED_DRIVING|MANUAL_DRIVING|DRIVER_OVERRIDE|RE_ENGAGING" -- "*.py" "*.js"
+```
+
+## 11. Adding a context field or telemetry column
+
+**Debug value of an algorithm.** It becomes a column without registration:
+
+| Write to | Column |
+|---|---|
+| `context.strategy_debug["x"]` | `dbg_x` |
+| `context.takeover_debug["to_x"]` | `to_x` (the prefix is part of the key) |
+| return value of `SafetyWatchdog.snapshot()` | `wd_x` |
+| return value of `SteeringBlender.snapshot()` | `blend_x` |
+| return value of `BaseWheel.ffb_snapshot()` | `ffbq_x` |
+
+Use `update()` on the dictionaries, because several components write to them. A cell stays empty in cycles in which nobody writes the key.
+
+**New field in the shared context:**
+
+1. Add it to the matching dataclass in `core/context.py`, with its unit in the name or the docstring.
+2. Let exactly one component write it, and enter this component in [`context_ownership.md`](context_ownership.md).
+3. If it is valid for one cycle only, clear it in `SystemFlags.reset()` and extend `tests/domain/test_context_reset.py`. Otherwise it keeps its last value.
+
+**New fixed telemetry column.** Context fields are not logged automatically:
+
+1. Add the column name to `infrastructure/telemetry/columns.py`.
+2. Write it in the matching `_row_*()` method in `infrastructure/telemetry/data_logger.py`.
+3. Raise `TELEMETRY_SCHEMA_VERSION` in `infrastructure/telemetry/run_schema.py`.
+4. Describe it in [`telemetry_columns.md`](telemetry_columns.md) and add a test (example: `tests/infrastructure/test_latency_metrics.py`).
+
+**New CarMaker signal.** The value passes through four files before it reaches the context. Use `speed_limit_m_s` as a template: quantity name in `config/carmaker_config.py`; then, in `infrastructure/simulator/carmaker/`, `Quantity` and `subscribe()` in `carmaker_connection.py`, snapshot field and unit conversion in `carmaker_worker.py`, and the copy in `carmaker_simulator_adapter.py`.
+
+## 12. Logging and observability changes
+
+- Use `logger = logging.getLogger(__name__)`. Do not add handlers: `infrastructure/logging_setup.py` configures them and writes `app.log` into the run directory.
+- Do not log in every cycle. Log when something changes, as `StateMachine` does for an unknown simulator status.
+- Use `print()` only for messages to the operator, for example at startup and shutdown.
+
+## 13. Final check
+
+- [ ] The setting appears in `python main.py --dump-default-profile`, and a test shows that it reaches the component
+- [ ] A run on the mocks with the new option works, and `telemetry.csv` shows the expected states
+- [ ] Cycle counts are scaled, and units are stated
+- [ ] `application/profile_validation.py` rejects unsafe values or warns about them
+- [ ] Tests exist in the folder of the changed layer ([`test_organization.md`](test_organization.md))
+- [ ] The documents that describe the changed behavior are updated
+- [ ] Changes that reach the motor are tested on the rig, and the test is described in the pull request ([`CONTRIBUTING.md`](../CONTRIBUTING.md))

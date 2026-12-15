@@ -160,3 +160,16 @@ class TestMultipleActions:
 # =================================================================
 # Reset-Verhalten
 # =================================================================
+
+
+@pytest.mark.parametrize("order", [(21, 2), (2, 21)])
+def test_emergency_stop_wins_over_toggle_in_same_cycle(order) -> None:
+    """The emergency stop must not be dropped when both buttons go down together."""
+    actions = {21: ButtonAction.TOGGLE_AUTOPILOT, 2: ButtonAction.EMERGENCY_STOP}
+    handler = ButtonHandler(action_map={index: actions[index] for index in order})
+    context = ControlLoopContext()
+    context.buttons.states = {21: True, 2: True}
+
+    handler.evaluate(context)
+
+    assert context.flags.requested_action == ButtonAction.EMERGENCY_STOP

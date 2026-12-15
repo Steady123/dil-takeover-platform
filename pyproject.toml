@@ -13,7 +13,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dil-takeover-platform"
-version = "1.0.0"
+version = "1.1.0"
 description = "Steer-by-wire research platform for SDL2/Fanatec wheels and simulator backends."
 readme = "README.md"
 requires-python = ">=3.11,<3.12"

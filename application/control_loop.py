@@ -58,6 +58,8 @@ class ControlLoop:
         self._timer: LoopTimer = runtime.timer
         self._event_logger: EventLogger = runtime.event_logger
         self._artefacts = runtime.artefacts
+        # telemetry.csv and events.csv must share one time axis.
+        self._event_logger.sync_clock(self._logger.start_time)
 
         # Watchdog needs the previous cycle's torque.
         self._last_command: ControlCommand | None = None
@@ -203,8 +205,13 @@ class ControlLoop:
             dt=ctx.dt,
         )
 
-    def run(self) -> None:
-        """Run the configured-frequency loop until interrupted."""
+    def run(self) -> bool:
+        """Run the configured-frequency loop until interrupted.
+
+        Returns:
+            ``False`` if a component failed to start or the seat relay failed
+            during the session, otherwise ``True``.
+        """
         from infrastructure.hardware.seat_relay import SeatRelayError
 
         print("\n--- Initializing Driving Simulator Control Framework ---")
@@ -221,7 +228,7 @@ class ControlLoop:
         except Exception as e:  # Broad: hardware init may raise any OS/driver error
             logger.error("Failed to initialize hardware: %s", e)
             self.shutdown()
-            return
+            return False
 
         # Connect the seat-relay board (fatal on failure).
         if self._seat_relay is not None:
@@ -230,7 +237,7 @@ class ControlLoop:
             except SeatRelayError as e:
                 logger.error("Seat relay init failed: %s", e)
                 self.shutdown()
-                return
+                return False
 
         if self._audio_cues is not None:
             try:
@@ -238,7 +245,7 @@ class ControlLoop:
             except Exception as e:  # Broad: backend/plugin init may raise platform errors
                 logger.error("Audio cue init failed: %s", e)
                 self.shutdown()
-                return
+                return False
 
         self._publish_initial_display_snapshot()
         try:
@@ -248,7 +255,7 @@ class ControlLoop:
         except Exception as e:  # Broad: simulator startup may raise backend errors
             logger.error("Failed to start simulator: %s", e)
             self.shutdown()
-            return
+            return False
 
         try:
             print(f"System Online. Running at {SystemConfig.LOOP_HZ}Hz.")
@@ -268,12 +275,15 @@ class ControlLoop:
 
         except SeatRelayError as e:
             logger.error("FATAL seat relay error: %s — stopping session", e)
+            return False
 
         except KeyboardInterrupt:
             print("\n\nTest interrupted by user. Safely spinning down...")
 
         finally:
             self.shutdown()
+
+        return True
 
     def shutdown(self) -> None:
         """Tear down every subsystem safely."""

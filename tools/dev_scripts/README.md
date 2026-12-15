@@ -1,51 +1,52 @@
 # tools/dev_scripts
 
-**Status: manual bring-up diagnostics — not tests, not maintained APIs.**
+Scripts for manual checks of hardware and simulator connections at the bench.
+They need the real device or a running CarMaker, except where noted.
 
-These scripts were written during hardware/simulator bring-up and are kept as
-reference diagnostics for debugging connectivity issues at the bench. They
-are:
+- They are not tested, not run in CI, and may lag behind the platform code.
+- Many of them have fixed settings at the top of the file (device index, port,
+  output file). Read the file before you start it. Some print German text.
+- `write_ffb_sdl2.py` applies force to the wheel. Read the safety notes in
+  [`infrastructure/hardware/README.md`](../../infrastructure/hardware/README.md)
+  first.
 
-* run **manually** on a developer machine with the relevant hardware or a
-  live CarMaker instance attached,
-* **not** executed by CI or the pytest suite,
-* **not** part of any supported API surface — they may import private
-  helpers, hardcode local paths/ports, and lag behind production code, and
-* maintained on a best-effort basis only; fix them when you need them.
+For normal work use the tools in [`tools/README.md`](../README.md), for example
+`discover_hardware.py` to find devices and `relay_selftest.py` for the seat
+vibration relay.
 
-| Script | Purpose |
-|---|---|
-| `scan_sdl2.py`, `check_sdl_range.py`, `read_wheel_info_saving.py`, `write_ffb_sdl2.py` | SDL2 wheel discovery, axis-range and FFB experiments |
-| `audio_cue_lab.py` | Manual bench test for runtime audio cues (MP3 only; indicator/fault/mixed scenarios) |
-| `pycarmaker_read_test.py`, `pycarmaker_wrapper_test.py`, `pycarmaker_jitter_diagnostic.py` | pycarmaker connectivity, wrapper behaviour and timing-jitter checks against a running CarMaker |
-| `dva_read_write_test.py`, `dva_analyze_results.py` | CarMaker DVA read/write latency experiments and offline analysis |
-| `monitor_carmaker_sim_status.py` | Live monitor of CarMaker's `SimStatus` quantity (start/pause/stop transitions) |
-| `cluster_demo.py` | Feeds the cluster UI (`cluster_ui/index.html`) with synthetic snapshots on `ws://127.0.0.1:8765`, no simulator needed |
-| `plot_data.py` | Scratch plotting helper for ad-hoc captures |
+| Script | Needs | Purpose |
+|---|---|---|
+| `scan_sdl2.py` | SDL2 device | List the connected SDL2 devices and watch their input |
+| `check_sdl_range.py` | SDL2 device | Show the axis range of the wheel |
+| `read_wheel_info_saving.py` | SDL2 device | Record angle and filtered speeds to `sdl2_wheel_telemetry.csv` |
+| `plot_data.py` | That CSV | Plot `sdl2_wheel_telemetry.csv`. Does not read `telemetry.csv` of a run. |
+| `write_ffb_sdl2.py` | SDL2 wheel | Force-feedback spring test. Runs until Ctrl+C. |
+| `audio_cue_lab.py` | Loudspeaker | Play the audio cues, see below |
+| `cluster_demo.py` | Browser | Send synthetic data to `cluster_ui/index.html` on `ws://127.0.0.1:8765`. No simulator needed. |
+| `monitor_carmaker_sim_status.py` | CarMaker | Show changes of the CarMaker `SimStatus`. Options: `--host`, `--port`, `--duration`, `--rate`, `--raw` |
+| `pycarmaker_read_test.py` | CarMaker | Connection test with latency samples |
+| `pycarmaker_wrapper_test.py` | CarMaker | Latency measurements of the pycarmaker connection |
+| `pycarmaker_jitter_diagnostic.py` | CarMaker | Timing jitter of the connection |
+| `dva_read_write_test.py` | CarMaker | Read and write quantities through CarMaker direct variable access (DVA), results as CSV |
+| `dva_analyze_results.py` | Those CSVs | Plot `dva_test_separate.csv` and `dva_test_shared.csv` |
 
-For the seat-relay board use the hardware-verified
-[`tools/hardware/relay_selftest.py`](../hardware/relay_selftest.py).
+## audio_cue_lab.py
 
-For supported analysis tooling use `tools/plots/` and `tools/analysis/`
-instead (see [`tools/README.md`](../README.md)).
-
-## `audio_cue_lab.py` quick usage
-
-Run from repo root:
+Run it from the repository root. The platform must be installed with the `audio`
+extra (see the root [`README.md`](../../README.md)).
 
 ```bash
-python3 -m pip install -e ".[audio]"
-python3 tools/dev_scripts/audio_cue_lab.py --scenario mixed
-python3 tools/dev_scripts/audio_cue_lab.py --scenario indicator --indicator-file C:/tmp/cue.mp3
-python3 tools/dev_scripts/audio_cue_lab.py --scenario fault --fault-file C:/tmp/warning.mp3
+python tools/dev_scripts/audio_cue_lab.py --scenario mixed
+python tools/dev_scripts/audio_cue_lab.py --scenario indicator --indicator-file C:/audio/tick.mp3
+python tools/dev_scripts/audio_cue_lab.py --scenario fault --fault-file C:/audio/warning.mp3 --duration-s 5
 ```
 
-Cues are MP3 only. When `--indicator-file` / `--fault-file` are omitted the
-bundled default MP3s in `infrastructure/audio/` (`indicator_tick.mp3` and
-`fault_warning.mp3`) are used.
+| Scenario | Sound |
+|---|---|
+| `indicator` | Repeated indicator ticks |
+| `fault` | One warning when the fault starts |
+| `mixed` (default) | Indicator ticks and one warning |
 
-Expected behaviour:
-
-* `indicator`: periodic tick cadence while indicator is active.
-* `fault`: single warning burst on fault activation edge.
-* `mixed`: indicator cadence followed by a one-shot fault burst.
+Only MP3 files are supported. Without `--indicator-file` and `--fault-file` the
+script plays `indicator_tick.mp3` and `fault_warning.mp3` from
+`infrastructure/audio/`. The default duration is 8 s.
