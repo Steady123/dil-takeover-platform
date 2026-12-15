@@ -665,43 +665,38 @@ def _print_config_suggestion(
     has_steering = best_range > 0
     pedals_only = (not has_steering) and bool(pedal_candidates)
 
-    print("  # Paste these assignments inside the HardwareConfig class body in")
-    print("  # config/hardware_config.py if they differ from the current values")
-    print("  # for your selected HardwareConfig.HARDWARE_SETUP.")
-    print("  # The assignments below include class-body indentation.")
+    print("  # Where these values go in config/hardware_config.py:")
+    print("  # - Device indices, pedal axes and pedal inversion: the entry of your setup in")
+    print("  #   _PEDAL_SETUPS. The run profile selects the setup with \"hardware.setup\".")
+    print("  #   Values assigned in the HardwareConfig class body are overwritten at startup.")
+    print("  # - Steering/clutch axis, button count and hat switch: class HardwareConfig.")
     print("  # The wheel device must support FFB/haptics; a dedicated pedal")
     print("  # device may be input-only. Re-run discovery after replugging USB devices")
     print("  # because SDL2 device indices can change.")
     print()
     if pedals_only:
-        print("    # This device looks like a dedicated PEDAL device")
-        print("    # (no symmetric steering axis detected).")
-        print("    # For the default University of Applied Science Munich setup:")
-        print('    HARDWARE_SETUP = "DRIVING_SIMULATOR_HM"')
-        print("    # Set PEDALS_DEVICE_INDEX to this device index.")
-        print("    # WHEEL_DEVICE_INDEX remains the wheel/FFB device index.")
-        print()
-        print("    PEDALS_DEVICE_INDEX = <this device index>")
-        if accel_idx >= 0:
-            print(f"    ACCELERATOR_AXIS = {accel_idx}")
-        if brake_idx >= 0:
-            print(f"    BRAKE_AXIS = {brake_idx}")
-        if clutch_idx >= 0:
-            print(f"    CLUTCH_AXIS = {clutch_idx}")
-        print(f"    PEDAL_AXIS_INVERTED = {pedals_inverted}")
+        print("  # This device looks like a dedicated PEDAL device")
+        print("  # (no symmetric steering axis detected).")
+        print("  # Run discovery on the wheel as well to find wheel_device_index.")
+        print("  # _PEDAL_SETUPS entry:")
+        print("        pedals_device_index=<this device index>,")
     else:
-        print("    # This device looks like a wheel or combined wheel+pedal device.")
-        print('    # Use HARDWARE_SETUP = "CSL_DD_SETUP" for pedals on the wheel base.')
-        print("    WHEEL_DEVICE_INDEX = <this device index>")
-        print("    PEDALS_DEVICE_INDEX = -1   # -1 = pedals on wheel; otherwise dedicated pedal device index")
+        print("  # This device looks like a wheel or combined wheel+pedal device.")
+        print("  # _PEDAL_SETUPS entry:")
+        print("        wheel_device_index=<this device index>,")
+        print("        pedals_device_index=-1,   # -1 = pedals on the wheel base, else the pedal device index")
+    if accel_idx >= 0:
+        print(f"        accelerator_axis={accel_idx},")
+    if brake_idx >= 0:
+        print(f"        brake_axis={brake_idx},")
+    print(f"        pedal_axis_inverted={pedals_inverted},")
+    print()
+    print("  # class HardwareConfig:")
+    if not pedals_only:
         print(f"    STEERING_AXIS = {steering_idx}")
-        if accel_idx >= 0:
-            print(f"    ACCELERATOR_AXIS = {accel_idx}")
-        if brake_idx >= 0:
-            print(f"    BRAKE_AXIS = {brake_idx}")
-        if clutch_idx >= 0:
-            print(f"    CLUTCH_AXIS = {clutch_idx}")
-        print(f"    PEDAL_AXIS_INVERTED = {pedals_inverted}")
+    if clutch_idx >= 0:
+        print(f"    CLUTCH_AXIS = {clutch_idx}")
+    if not pedals_only:
         print(f"    NUM_BUTTONS = {num_buttons}")
         print(f"    HAS_HAT_SWITCH = {num_hats > 0}")
     print()

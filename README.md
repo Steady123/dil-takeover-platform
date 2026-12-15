@@ -1,263 +1,255 @@
 # dil-takeover-platform
 
-A Python steer-by-wire research platform that connects a Fanatec or any
-SDL2-compatible steering wheel to a real or simulated driving environment.
+A Python research platform for driving-simulator experiments on automated
+driving and driver takeovers. It couples a steering wheel to a driving
+simulation without a mechanical link ("steer-by-wire").
 
-## 1. Project overview
+## Project overview
 
-`dil-takeover-platform` runs a deterministic **100 Hz** control loop and
-keeps control algorithms, state orchestration, hardware access, simulator
-adapters, safety checks, and telemetry tooling in separate layers. Experiments
-can run with physical hardware and IPG CarMaker, or with fully mocked backends
-for development and CI.
+The platform connects a Fanatec wheel, or any other wheel that SDL2 can read,
+to the driving simulation IPG CarMaker. While the car drives itself, a motor
+torque turns the wheel along with the automation. When the driver steers against
+it, brakes or presses the accelerator fully, the platform detects the takeover
+and hands over steering and pedals.
 
-- **Backends:** SDL2 wheel/pedal adapter for Fanatec and other DirectInput
-  devices, mock wheel and mock simulator backends, and CarMaker integration over
-  TCP/DVA via `pycarmaker`.
-- **Control:** automated steering via a PID angle controller with eight
-  stability extensions, manual steering feel via a scheduled steering-feel
-  model, and a 7-state machine for takeover, manual driving, and re-engage.
-- **Safety and telemetry:** a watchdog covering nine fault categories with
-  automatic shutdown, and per-run artefact directories under
-  `runs/<YYYYmmdd_HHMMSS>__<wheel>_<sim>/`.
-- **Analysis:** KPI computation and a catalogue of focused and overview
-  plotters, with headless export for CI or remote review.
+- **Control loop:** one loop at 100 Hz (`SystemConfig.LOOP_HZ`) reads all inputs,
+  decides who is driving, and writes steering, pedal and torque commands.
+  Missed deadlines are counted, because neither Python nor Windows is a hard
+  real-time system.
+- **Backends:** real wheel or mock wheel, CarMaker or mock simulator. With both
+  mocks, everything runs on a laptop without hardware.
+- **Control:** a PID controller turns the wheel during automated driving, and a
+  steering-feel model computes the wheel torque during manual driving.
+- **Safety:** takeover detection, a watchdog with nine fault categories and an
+  emergency-stop button run in every cycle.
+- **Data:** every run is saved to its own directory under `runs/`. Tools compute
+  key figures (KPIs) and plots from it.
 
-## 2. Who this repository is for
+Terms such as takeover, re-engage, DVA or TestRun are explained in the
+[glossary](docs/handbook.md#glossary).
 
-This platform is used mainly by students running and extending driving-simulator
-experiments, and by researchers or reviewers evaluating the project. The
-documentation is organized for those readers:
+## Install
 
-- the root README (this file) is the onboarding map,
-- [`docs/`](docs/README.md) holds the detailed reference library and a
-  single-file [handbook](docs/handbook.md),
-- [`examples/`](examples/README.md) holds copyable sample inputs.
-- [`studies/`](studies/README.md) holds the run profiles and CarMaker TestRuns
-  of the participant study run on the platform.
-
-### New to the project? Start here
-
-1. Install and run the hardware-free smoke run (section 3).
-2. Run `pytest` and `ruff check .` once, so you know the baseline is green.
-3. Read [`docs/handbook.md`](docs/handbook.md), then
-   [`docs/system_tour.md`](docs/system_tour.md) for one control-loop cycle.
-4. Look up where your change belongs in section 7 and follow
-   [`docs/extending.md`](docs/extending.md).
-5. Before a lab session, read [`docs/quick_reference.md`](docs/quick_reference.md)
-   and the lab-PC notes in [`studies/README.md`](studies/README.md).
-
-## 3. Quick start
-
-Requirements: Python 3.11 and `pip`. A physical wheel and CarMaker are optional;
-the mock backends need neither.
-
-Install (editable, with development, hardware, audio, and plotting extras):
+You need Python 3.11 (no other version, see `requires-python` in
+`pyproject.toml`) and Git. Clone the repository first:
 
 ```bash
 git clone https://github.com/Steady123/dil-takeover-platform.git
 cd dil-takeover-platform
-python3.11 -m pip install -e ".[dev,hardware,audio,plotting]"
 ```
 
-On Windows, use the launcher so the editable install targets Python 3.11:
+Then choose **one** of the two ways. Both create a virtual environment in
+`.venv`.
+
+**Windows, with or without CarMaker:**
 
 ```bat
-py -3.11 -m pip install -e ".[dev,hardware,audio,plotting]"
+.\setup.bat
+.venv\Scripts\activate
 ```
 
-The `setup.bat` helper installs audio
-support by default, create a dedicated `.venv`, fetch and patch `pycarmaker`,
-and run an import check.
+`setup.bat` creates `.venv` with Python 3.11, installs the project with all
+extras, downloads and patches
+[`pycarmaker`](https://github.com/gmnvh/pycarmaker) (the CarMaker client, which
+is not on PyPI), and runs an import check. `.\setup.bat clean` rebuilds `.venv`
+from scratch.
 
-> **pycarmaker note:** the CarMaker bridge depends on
-> [`pycarmaker`](https://github.com/gmnvh/pycarmaker), which is not on PyPI and
-> needs two small patches. Both setup scripts install and patch it
-> automatically. The `MOCK` backends do not need it; it is imported lazily only
-> on the CarMaker path.
+**Any operating system, mock backends only:**
 
-> **SDL2 note:** real hardware runs require the SDL2 runtime DLL on Windows. The
-> `pysdl2-dll` package is part of the optional `hardware` extras. If SDL2 cannot
-> be loaded, place `SDL2.dll` next to `main.py` or add it to `PATH`.
+```bash
+python3.11 -m venv .venv          # Windows: py -3.11 -m venv .venv
+source .venv/bin/activate         # Windows: .venv\Scripts\activate
+python -m pip install -e ".[dev,hardware,audio,plotting]"
+```
 
-Run a hardware-free smoke run (mock wheel + mock simulator):
+This way does not install `pycarmaker`. Do not leave out the extras: `dev` alone
+is not enough for the tests.
+
+Activate `.venv` in every new terminal. All commands in this documentation
+assume an active `.venv` and the repository root as the working directory.
+Check the installation:
+
+```bash
+python --version                  # must print 3.11.x
+python -m pytest
+```
+
+## First run without hardware
 
 ```bash
 python main.py
 ```
 
-## 4. Common student workflows
+**What you should see.** Without a profile, the platform uses the mock wheel and
+the mock simulator. It prints a short header and then a status line that updates
+in place:
 
-Routine runtime decisions use profile JSON overlays rather than edits to
-`main.py`:
-
-```bash
-# Print a full profile template, edit only what you need, then run it.
-python main.py --dump-default-profile > my_profile.json
-python main.py --profile my_profile.json
-
-# Or start from a ready-made example.
-python main.py --profile examples/profiles/default_mock_profile.json
+```text
+Wheel=MOCK | Sim=MOCK | Steering=SCHEDULED_STEERING_FEEL | Takeover=THRESHOLD | ...
+System Online. Running at 100Hz.
+[AUTOMATED_DRIVING] dt:0.010s | Tgt: -36.9deg | Whl: -35.7deg | Trq: ...
 ```
 
-JSON files at the repository root are git-ignored, so personal profiles such
-as `my_profile.json` stay local. Profiles meant for others belong in
-`examples/` or `studies/<StudyName>/`. In Windows PowerShell, `>` writes UTF-16;
-the loader accepts it, but prefer
-`python main.py --dump-default-profile | Out-File -Encoding utf8 my_profile.json`.
+The mock simulator drives at 100 km/h. It waits 2 s and then replays one lane
+change of 6 s: the target angle `Tgt` swings between -90 and +90 deg and the
+wheel angle `Whl` follows. After that, both stay at zero.
 
-Before the first hardware run, list connected SDL2 devices and confirm the wheel
-and pedal indices:
+**Stop with Ctrl+C** after about 10 s. The program does not end by itself.
+Telemetry is kept in memory and written only
 
-```bash
-python tools/hardware/discover_hardware.py
-python tools/hardware/discover_hardware.py --device 2 --duration 15
-```
+- on a clean stop (Ctrl+C or the automatic shutdown after a persistent fault), or
+- when a run segment ends because the simulation stops or pauses.
 
-After a run, compute KPIs and plot the result:
+If you close the terminal window or kill the process, the data that is not yet
+written is lost.
+
+**Where the data is.** The run directory appears under `runs/` in the working
+directory, for example `runs/20260115_101530__MOCK_MOCK/`. The time in the name
+is the time of writing, not the start time.
+
+| File | Contents |
+|---|---|
+| `telemetry.csv` | One row per control cycle |
+| `events.csv` | State changes, takeovers, faults. Only a header line in this first run, because nothing of that kind happens. |
+| `profile.json` | Record of all settings of the run |
+| `run_metadata.json` | Time, backends, loop frequency, participant and condition label |
+| `app.log` | Log messages from the moment of writing onward |
+
+`telemetry.csv` and `events.csv` are write-protected so that recorded data is not
+changed by accident. Cycles in the states `INIT` and `IDLE` are not recorded.
+
+**Look at the data.** Replace `<run-dir>` with the name of your directory:
 
 ```bash
 python -m tools.analysis.compute_kpis runs/<run-dir>/
-python tools/plots/plot_general_view.py runs/<run-dir>/ --out general_view.png
+python -m tools.plots.plot_run runs/<run-dir>/ all
 ```
 
-Run the tests and the lint/documentation gate:
+The first command writes `kpis.json` into the run directory, the second writes
+PNG files into its `plots/` folder. Plots about takeovers stay mostly empty for
+this run. To record a takeover without hardware, continue with
+[`examples/README.md`](examples/README.md#a-takeover-without-hardware).
+
+## Change settings with a profile
+
+A profile is a JSON file with the settings of a run. It only needs the fields
+that differ from the defaults. Save this as `my_profile.json`:
+
+```json
+{
+  "simulators": {
+    "mock": {
+      "maneuver": "SINE",
+      "amplitude_deg": 30.0
+    }
+  }
+}
+```
 
 ```bash
-pytest
-ruff check .
-interrogate -c pyproject.toml .
-codespell --toml pyproject.toml
+python main.py --profile my_profile.json
 ```
 
-The one-page [`docs/quick_reference.md`](docs/quick_reference.md) collects these
-commands in one place.
+JSON files in the repository root are ignored by Git, so personal profiles stay
+local. `python main.py --dump-default-profile` prints all fields with their
+defaults. Ready-made profiles are listed in
+[`examples/README.md`](examples/README.md), all fields in
+[`config/run_profile/README.md`](config/run_profile/README.md).
 
-## 5. Documentation map
+## Run with CarMaker or a real wheel
 
-Detailed reference documentation lives in [`docs/`](docs/README.md). Start with
-the single-file [handbook](docs/handbook.md) for a complete overview, or use the
-[documentation index](docs/README.md) to navigate.
+For CarMaker you need:
 
-| Document | Contents |
-|---|---|
-| [`docs/handbook.md`](docs/handbook.md) | Single-file handbook combining every area of the project; renderable to HTML with `tools/build_docs_handbook.py`. |
-| [`docs/quick_reference.md`](docs/quick_reference.md) | One-page operational cheat sheet. |
-| [`docs/system_tour.md`](docs/system_tour.md) | Guided walkthrough of one control-loop cycle. |
-| [`docs/algorithms.md`](docs/algorithms.md) | Full parameter reference for all algorithms. |
-| [`docs/state_machine.md`](docs/state_machine.md) | The 7 system states, transitions, and re-engage flow. |
-| [`docs/orchestration_flow.md`](docs/orchestration_flow.md) | The three-pass `SteeringOrchestrator.step()` choreography. |
-| [`docs/context_ownership.md`](docs/context_ownership.md) | Field-ownership table for the shared `ControlLoopContext`. |
-| [`docs/safety.md`](docs/safety.md) | Cross-cutting safety reference and fault injection. |
-| [`docs/carmaker_testrun_selection.md`](docs/carmaker_testrun_selection.md) | CarMaker TestRun selection and deferred auto-start profile workflow. |
-| [`docs/kpis.md`](docs/kpis.md) | KPI definitions. |
-| [`docs/telemetry_columns.md`](docs/telemetry_columns.md) | `telemetry.csv` column reference. |
-| [`docs/extending.md`](docs/extending.md) | Step-by-step extension guides. |
-| [`docs/test_organization.md`](docs/test_organization.md) | Test-suite organization and markers. |
-| [`docs/style_guide.md`](docs/style_guide.md) | Code and documentation conventions. |
-| [`studies/README.md`](studies/README.md) | Study folder layout, the study profiles, lab-PC notes, adding a new study. |
+1. An installation made with `setup.bat`, because it provides `pycarmaker`.
+2. CarMaker running **before** you start `main.py`. The platform connects to
+   `localhost` on TCP port 16660 (`config/carmaker_config.py`) and stops with
+   `Failed to build system` if nothing answers. Ask your lab supervisor how
+   CarMaker is started with this port on the lab PC.
+3. A scenario (TestRun). Start it in CarMaker yourself, or let the profile load
+   and start it, see
+   [`docs/carmaker_testrun_selection.md`](docs/carmaker_testrun_selection.md).
+   Until the simulation runs, the platform waits in state `INIT` and records
+   nothing.
 
-Package-local READMEs sit next to the most complex packages:
-[`domain/algorithms`](domain/algorithms/README.md),
-[`domain/orchestration`](domain/orchestration/README.md),
-[`config/run_profile`](config/run_profile/README.md),
-[`infrastructure/hardware`](infrastructure/hardware/README.md) (including the
-Fanatec driver settings), [`cluster_ui`](cluster_ui/README.md),
-[`tools`](tools/README.md), and [`tools/dev_scripts`](tools/dev_scripts/README.md).
+For a real wheel, the motor moves the wheel on its own: at program start with a short
+left-right jolt and then slowly to the centre. Before the first run, read
+[`infrastructure/hardware/README.md`](infrastructure/hardware/README.md) (setup)
+and [`docs/safety.md`](docs/safety.md) (protective functions and limits), and
+have the setup checked by your lab supervisor.
 
-## 6. Example configurations
+## Reading order
 
-Copyable sample inputs live in [`examples/`](examples/README.md):
+| Step | Read | You learn |
+|---|---|---|
+| 1 | This file | Install, first run, where things are |
+| 2 | [`docs/handbook.md`](docs/handbook.md) | Concepts and glossary |
+| 3 | [`docs/system_tour.md`](docs/system_tour.md) | What happens at startup and in one control cycle |
+| 4 | [`docs/state_machine.md`](docs/state_machine.md), [`docs/safety.md`](docs/safety.md) | Who is driving when, and what stops the system |
+| 5 | The document for your task, see the tables below | Details |
 
-| File | Wheel | Simulator | Use it for |
-|---|---|---|---|
-| [`examples/profiles/default_mock_profile.json`](examples/profiles/default_mock_profile.json) | `MOCK` | `CARMAKER` | CarMaker with the software mock wheel. |
-| [`examples/profiles/csl_dd_carmaker_profile.json`](examples/profiles/csl_dd_carmaker_profile.json) | `SDL2` | `CARMAKER` | A physical Fanatec CSL DD wheel with CarMaker. |
-| [`examples/profiles/driving_simulator_hm_carmaker_profile.json`](examples/profiles/driving_simulator_hm_carmaker_profile.json) | `SDL2` | `CARMAKER` | The HM lab driving simulator with CarMaker. |
-| [`examples/fault_injection/steering_fault_relay_quick_test.json`](examples/fault_injection/steering_fault_relay_quick_test.json) | `MOCK` | `MOCK` | A hardware-free steering-fault and seat-relay demonstration. |
+Keep [`docs/quick_reference.md`](docs/quick_reference.md) open while working: it
+lists commands, profile fields and fixes for common problems. The complete
+document list is [`docs/README.md`](docs/README.md).
 
-Copy the closest example before editing it. The complete `RunProfile` field
-reference is in [`config/run_profile/README.md`](config/run_profile/README.md).
-
-## 7. Repository layout
-
-The Python code follows a strict layered structure. Dependencies point inward
-only: `infrastructure` depends on `domain`; `domain` has no hardware
-dependencies.
+## Repository layout
 
 ```text
-main.py              Entry point (CLI: --profile, --dump-default-profile, ...)
-config/              Hardware constants, CarMaker quantities, run-time profile (RunProfile)
-core/                Shared blackboard (ControlLoopContext), result DTOs, enums
+main.py              Entry point (--profile, --dump-default-profile, --participant, --condition,
+                     --no-wheel-centering)
+config/              Hardware and CarMaker constants, run profile (RunProfile)
+core/                Shared data: ControlLoopContext, commands, enums
 domain/
-  algorithms/        Interchangeable strategies (PID, steering feel, takeover)
-  orchestration/     State machine, router, blenders, button/pedal handling
+  algorithms/        PID controller, steering feel, takeover detection
+  orchestration/     State machine, blending, pedal and button handling
   primitives/        Small reusable building blocks (debounce, smoothstep, ...)
 infrastructure/
-  hardware/          SDL2 wheel adapter, FFB manager, mock wheel, seat relay
-  simulator/         CarMaker adapter (TCP worker thread), mock simulator
+  hardware/          SDL2 wheel, force feedback, mock wheel, seat relay
+  simulator/         CarMaker adapter and mock simulator
   safety/            Safety watchdog
-  telemetry/         Run directories, RAM-buffered CSV logging
+  telemetry/         Run directories, telemetry and event logging
   audio/             Audio cues and bundled MP3 files
-application/         Control loop, app builder (composition root), displays, cluster server
-cluster_ui/          Browser instrument cluster (WebSocket client) and Raspberry Pi setup
-tools/               Offline analysis, plotters, hardware diagnostics, SURT task
-tests/               pytest suite (hardware-free), mirrors the folders above
-docs/                Reference documentation and the single-file handbook
-examples/            Copyable run-profile examples
-studies/             Study run profiles and CarMaker TestRuns
-setup.bat            Environment setup incl. patched pycarmaker
+application/         Control loop, assembly of all components, displays
+cluster_ui/          Instrument cluster as a web page, Raspberry Pi setup
+tools/               Analysis, plots, hardware diagnostics, SURT secondary task
+tests/               pytest suite, mirrors the folders above
+docs/                Reference documentation
+examples/            Run profiles to copy
+studies/             Profiles and CarMaker TestRuns of participant studies
+setup.bat            Windows setup including pycarmaker
 ```
+
+`domain/` and `infrastructure/` do not import each other. Both use the shared
+types in `core/` and `config/`, and `application/` connects them.
 
 ### Where does a change go?
 
 | You want to ... | Put it in | Guide |
 |---|---|---|
-| add or tune a control algorithm | `domain/algorithms/<kind>/` + `config/run_profile/algorithm_configs.py` | [`docs/extending.md`](docs/extending.md) |
-| change state or takeover behaviour | `domain/orchestration/` | [`docs/state_machine.md`](docs/state_machine.md) |
-| support new hardware or a simulator | `infrastructure/hardware/` or `infrastructure/simulator/` | [`docs/extending.md`](docs/extending.md) |
-| add a run-time setting | `config/run_profile/` (+ README and profile tests) | [`config/run_profile/README.md`](config/run_profile/README.md) |
+| add or tune a control algorithm | `domain/algorithms/<kind>/`, `config/run_profile/algorithm_configs.py` | [`docs/extending.md`](docs/extending.md), [`docs/algorithms.md`](docs/algorithms.md) |
+| change state or takeover behavior | `domain/orchestration/` | [`docs/state_machine.md`](docs/state_machine.md) |
+| support new hardware or a simulator | `infrastructure/hardware/`, `infrastructure/simulator/` | [`docs/extending.md`](docs/extending.md) |
+| add a setting to the profile | `config/run_profile/` | [`config/run_profile/README.md`](config/run_profile/README.md) |
 | prepare a participant study | `studies/<StudyName>/` | [`studies/README.md`](studies/README.md) |
 | share an example profile | `examples/profiles/` | [`examples/README.md`](examples/README.md) |
-| add a reusable analysis or plot | `tools/analysis/` or `tools/plots/` + `tests/tools/` | [`tools/README.md`](tools/README.md) |
-| keep a one-off bench script | `tools/dev_scripts/` | [`tools/dev_scripts/README.md`](tools/dev_scripts/README.md) |
-| try a profile locally | a JSON file at the repository root (git-ignored) | section 4 |
-
-`main.py` builds all components from a `RunProfile` dataclass via
-`application.app_builder.build()` and hands them to `ControlLoop.run()`. Each
-100 Hz cycle follows the fixed order: reset flags, read, orchestrate, watchdog,
-fault override, actuate, log. See [`docs/system_tour.md`](docs/system_tour.md)
-for a walkthrough.
-
-## Releases
-
-Each release is tagged `vMAJOR.MINOR.PATCH` and described in
-[`CHANGELOG.md`](CHANGELOG.md) and on the GitHub releases page.
-
-- `v1.0.0` is the state of the platform described in the author's master's
-  thesis (HM Hochschule München, 2026).
-- Later `v1.x` releases add fixes and features on top of it without changing
-  the documented study configuration in `studies/`.
+| add an analysis or plot | `tools/analysis/`, `tools/plots/` | [`tools/README.md`](tools/README.md) |
+| keep a one-off test script | `tools/dev_scripts/` | [`tools/dev_scripts/README.md`](tools/dev_scripts/README.md) |
 
 ## Contributing
 
-Issues and pull requests are welcome. Keep changes consistent with the layered
-structure, follow [`docs/style_guide.md`](docs/style_guide.md), and include
-tests where behavior changes. Accepted changes are published with the next
-release.
+Issues and pull requests are welcome. [`CONTRIBUTING.md`](CONTRIBUTING.md)
+describes the workflow and the checks to run before a pull request.
 
-CI (`.github/workflows/lint.yml`) fails when `ruff check .` or `pytest` fails;
-`interrogate` and `codespell` only warn. Run both locally before opening a
-pull request:
+## Releases
 
-```bash
-ruff check .
-pytest
-```
+Releases are tagged `vMAJOR.MINOR.PATCH` and described in
+[`CHANGELOG.md`](CHANGELOG.md). `v1.0.0` is the state documented in a master's
+thesis at HM Hochschule München (2026). Later `v1.x` releases build on it and
+leave the documented study configuration in `studies/` unchanged.
 
 ## License
 
 Released under the [MIT License](LICENSE). Third-party components keep their own
-licenses, for example the SURT task in [`tools/surt_task/`](tools/surt_task/LICENSE)
-and [`pycarmaker`](https://github.com/gmnvh/pycarmaker), which `setup.bat`
-downloads and is not part of this repository.
+licenses, for example the SURT task in
+[`tools/surt_task/`](tools/surt_task/LICENSE) and
+[`pycarmaker`](https://github.com/gmnvh/pycarmaker), which `setup.bat` downloads
+and which is not part of this repository.

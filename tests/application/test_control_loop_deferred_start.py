@@ -120,7 +120,10 @@ def _build_loop(events: list[str]) -> tuple[ControlLoop, _DeferredStartSimulator
     runtime = SimpleNamespace(
         display=display,
         timer=_FakeTimer(),
-        event_logger=SimpleNamespace(detect_and_log=lambda *_args, **_kwargs: None),
+        event_logger=SimpleNamespace(
+            detect_and_log=lambda *_args, **_kwargs: None,
+            sync_clock=lambda _start_time: None,
+        ),
         artefacts=_FakeArtefacts(),
     )
     components = SessionComponents(
@@ -195,7 +198,7 @@ def test_emergency_stop_during_centering_ends_startup(monkeypatch) -> None:
     _stub_centering(monkeypatch, events, CenteringStatus.ABORTED_EMERGENCY_STOP)
     monkeypatch.setattr(ControlLoop, "step", _one_step)
 
-    loop.run()
+    assert loop.run() is False
 
     assert "start_simulation" not in events
     assert "wheel_shutdown" in events
@@ -207,7 +210,7 @@ def test_keyboard_interrupt_during_centering_ends_startup(monkeypatch) -> None:
     _stub_centering(monkeypatch, events, KeyboardInterrupt())
     monkeypatch.setattr(ControlLoop, "step", _one_step)
 
-    loop.run()
+    assert loop.run() is False
 
     assert "start_simulation" not in events
     assert "wheel_shutdown" in events
@@ -219,7 +222,7 @@ def test_centering_error_ends_startup(monkeypatch) -> None:
     _stub_centering(monkeypatch, events, RuntimeError("usb gone"))
     monkeypatch.setattr(ControlLoop, "step", _one_step)
 
-    loop.run()
+    assert loop.run() is False
 
     assert "start_simulation" not in events
     assert "wheel_shutdown" in events
@@ -232,7 +235,7 @@ def test_blocked_or_timed_out_centering_continues_startup(monkeypatch, status) -
     _stub_centering(monkeypatch, events, status)
     monkeypatch.setattr(ControlLoop, "step", _one_step)
 
-    loop.run()
+    assert loop.run() is True
 
     assert "start_simulation" in events
 

@@ -1,61 +1,69 @@
 # ControlLoopContext Field Ownership
 
-`core/context.py` is the shared blackboard of the configured control loop: every
-component reads from it, and several mutate it. This table makes the implicit
-write-ownership explicit so "who writes this field, and when?" has a
-documented answer. **Rule of thumb: one writer per field.** If you need a
-second writer, prefer adding a new field (or a focused result struct) over
-sharing one.
+`ControlLoopContext` in `core/context.py` is the shared data object of the control
+loop. Every component reads from it, and several write to it. This table answers
+"who writes this field, and when?".
 
-The loop phases below refer to the 8-step `ControlLoop.step()`
-(`application/control_loop.py`) and the orchestrator passes described in
-[`orchestration_flow.md`](orchestration_flow.md).
+**Rule: one writer per field.** If you need a second writer, add a new field
+instead. Update this table when you add a field. The exceptions that exist today are
+listed below.
+
+The phases are the steps of one cycle in
+[`orchestration_flow.md`](orchestration_flow.md#where-the-step-sits-in-the-control-loop):
+*reset*, *read inputs*, *orchestrate*, *watchdog*.
 
 ## Top-level fields
 
 | Field | Writer | Phase |
 |---|---|---|
-| `dt`, `dt_raw`, `dt_clamped` | `ControlLoop._reset_cycle` / `_update_dt` | 1 — reset |
-| `wheel` (`WheelState`) | wheel input adapter via `ControlLoop._read_inputs` | 2 — read inputs |
-| `pedals` (`PedalState`) | wheel/pedal input adapter | 2 — read inputs |
-| `buttons` (`ButtonState`) | wheel input adapter | 2 — read inputs |
-| `sim` (`SimulatorState`) | simulator adapter (snapshot fields); see below for the effective-target exception | 2 — read inputs |
-| `flags` (`SystemFlags`) | multiple owners — see below | 3 — orchestrate |
-| `strategy_debug` | strategies + orchestrator sub-components (`dbg_*` telemetry) | 3 — orchestrate |
-| `takeover_debug` | takeover detector (`to_*` telemetry) | 3 — orchestrate |
-| `watchdog_debug` | `SafetyWatchdog` (`wd_*` counters) | 6 — safety override |
+| `dt`, `dt_raw`, `dt_clamped` | `ControlLoop._update_dt` | reset |
+| `wheel` (`WheelState`) | wheel adapter; exception: `torque_estimate`, see below | read inputs |
+| `pedals` (`PedalState`) | wheel adapter | read inputs |
+| `buttons` (`ButtonState`) | wheel adapter | read inputs |
+| `sim` (`SimulatorState`) | simulator adapter; exception: `effective_target_*`, see below | read inputs |
+| `flags` (`SystemFlags`) | several, see below | orchestrate, watchdog |
+| `strategy_debug` | active strategy, then the fault-injector values, then `GearShiftController` | orchestrate |
+| `takeover_debug` | takeover detector | orchestrate |
+| `watchdog_debug` | `SafetyWatchdog` | watchdog |
 
-All three debug dicts are cleared by `reset_flags()` at the start of every
-cycle except `watchdog_debug`, which the watchdog rewrites after its check.
+`reset_flags()` empties `strategy_debug` and `takeover_debug` at the start of every
+cycle. The PID and the steering-feel model **replace** the `strategy_debug`
+dictionary, so anything written to it before the strategy runs is lost.
 
-## `SimulatorState` exceptions
+## Wheel and simulator exceptions
 
-Most `sim.*` fields are owned by the simulator adapter and treated as
-read-only by the domain. The two exceptions are the effective targets:
+| Field | Writers, in order |
+|---|---|
+| `wheel.torque_estimate` | `TorqueEstimator`, called by the takeover detector. It keeps its last value while the detector is inactive (manual states, startup grace). |
+| `sim.effective_target_angle`, `sim.effective_target_velocity` | 1. simulator adapter (initial value) -> 2. `SteeringTargetMapper` -> 3. `ReEngageSetpointTrajectory` (preview) -> 4. `SteeringOrchestrator.step()` (restore) -> 5. `ReEngageSetpointTrajectory` (reapply) -> 6. `SteeringFaultInjector` (`ANGLE_OFFSET` only) |
 
-| Field | Writers | Order |
-|---|---|---|
-| `sim.effective_target_angle` / `sim.effective_target_velocity` | 1. `SteeringTargetMapper.apply` (mode clamping) → 2. `ReEngageSetpointTrajectory.apply` (re-engage and INIT/IDLE -> AUTO entry shaping; preview + live pass) → 3. `SteeringFaultInjector` (ANGLE_OFFSET mode only) | within `SteeringOrchestrator.step()` |
+Three similar names are easy to mix up (CarMaker adapter):
 
-These are *derived* setpoints recomputed from `sim.target_*` every cycle —
-no writer carries state across cycles through them.
+| Field | Content |
+|---|---|
+| `sim.target_angle_raw` | Steering angle as received from CarMaker, in deg |
+| `sim.target_angle` | The same value, low-pass filtered |
+| `sim.effective_target_angle` | What the PID follows: after target mode, start or re-engage ramp and fault injection |
+
+The mock simulator fills only the last two.
 
 ## `SystemFlags` fields
 
-| Field | Writer | Notes |
+| Field | Writer | Lifetime |
 |---|---|---|
-| `takeover_detected`, `takeover_level`, `takeover_reason`, `takeover_suppressed_by_grace`, `soft_accel_intensity` | takeover detector; `SteeringFaultInjector` (DRIVER_OVERRIDE mode) may override afterwards | cleared by `reset()` each cycle |
-| `requested_action` | `ButtonHandler` | one-shot, cleared by `reset()` |
-| `system_state` | `StateMachine.update()` **only** | the single most-read field; never write it elsewhere |
-| `re_engage_progress`, `re_engage_rejection` | `StateMachine` (re-engage handlers) | persists across cycles |
-| `safety_fault`, `safety_reason`, `safety_request_shutdown` | `SafetyWatchdog`; `StateMachine` reads `safety_fault` to enter `FAULT` and clears it on recovery | written in phase 6, consumed next cycle |
+| `takeover_detected`, `takeover_level`, `takeover_reason`, `soft_accel_intensity` | takeover detector; `SteeringFaultInjector` (`DRIVER_OVERRIDE` mode) can overwrite them afterwards | reset every cycle |
+| `takeover_suppressed_by_grace` | `StateMachine` | reset every cycle |
+| `requested_action` | `ButtonHandler` | reset every cycle |
+| `system_state` | `StateMachine` **only** | kept |
+| `re_engage_progress`, `re_engage_rejection` | `StateMachine` | kept |
+| `safety_fault`, `safety_reason` | `SafetyWatchdog` sets them and clears them again when no check fires outside `FAULT`; `StateMachine` only reads `safety_fault` | kept; read by the state machine in the next cycle |
+| `safety_request_shutdown` | `SafetyWatchdog` | kept; ends the control loop |
 
-## Guidance for new work
+## Guidance for new fields
 
-* Document the writer in this table when adding a field.
-* New multi-value outputs should be grouped into a small dataclass (like the
-  nested state objects here, or `domain/primitives/debug_snapshots.py`)
-  rather than added as loose scalars.
-* Debug/diagnostic values belong in the appropriate debug dict with the
-  matching prefix (`dbg_*` / `to_*` / `wd_*`), which routes them into the
-  telemetry CSV automatically.
+- Group several related outputs in a small dataclass, as in
+  `domain/primitives/debug_snapshots.py`, instead of adding loose values.
+- Debug values reach `telemetry.csv` automatically:
+  - `strategy_debug["x"]` becomes the column `dbg_x`,
+  - `takeover_debug["to_x"]` keeps its name, so include the prefix yourself,
+  - `wd_*` columns come from `SafetyWatchdog.snapshot()`, not from `watchdog_debug`.

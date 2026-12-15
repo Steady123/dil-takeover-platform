@@ -59,10 +59,12 @@ _LAYOUT: dict[str, Any] = {
 def load_profile(path: Path | str) -> RunProfile:
     """Load a JSON profile overlay on top of RunProfile defaults."""
     profile_path = Path(path)
-    
-    encodings = ['utf-8', 'utf-8-sig', 'utf-16']
+
+    # "utf-8-sig" reads plain UTF-8 and UTF-8 with a byte-order mark, which
+    # Windows PowerShell 5.1 writes for "Out-File -Encoding utf8".
+    encodings = ["utf-8-sig", "utf-16"]
     last_error = None
-    
+
     for encoding in encodings:
         try:
             with profile_path.open(encoding=encoding) as fh:
@@ -73,7 +75,7 @@ def load_profile(path: Path | str) -> RunProfile:
             continue
     else:
         raise ValueError(f"{profile_path}: could not decode file with any supported encoding") from last_error
-    
+
     if not isinstance(data, dict):
         raise ValueError(f"{profile_path}: profile root must be a JSON object")
     return profile_from_mapping(data, source=str(profile_path))

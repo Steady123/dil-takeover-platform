@@ -7,6 +7,8 @@ import tomllib
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 import main as main_module
 
 
@@ -25,6 +27,7 @@ def test_main_loads_profile_file(monkeypatch, tmp_path: Path) -> None:
 
         def run(self):
             captured["ran"] = True
+            return True
 
     monkeypatch.setattr(main_module, "build_app", fake_build)
     monkeypatch.setattr(main_module, "ControlLoop", FakeControlLoop)
@@ -70,7 +73,7 @@ def test_no_wheel_centering_flag_disables_centering(monkeypatch) -> None:
             self.components = components
 
         def run(self):
-            return None
+            return True
 
     monkeypatch.setattr(main_module, "build_app", fake_build)
     monkeypatch.setattr(main_module, "ControlLoop", FakeControlLoop)
@@ -91,10 +94,21 @@ def test_centering_stays_enabled_without_flag(monkeypatch) -> None:
             self.components = components
 
         def run(self):
-            return None
+            return True
 
     monkeypatch.setattr(main_module, "build_app", fake_build)
     monkeypatch.setattr(main_module, "ControlLoop", FakeControlLoop)
 
     assert main_module.main([]) == 0
     assert captured["profile"].startup_centering.enabled is True
+
+
+@pytest.mark.parametrize(("started", "expected"), [(True, 0), (False, 1)])
+def test_main_exit_code_reports_start_failure(monkeypatch, started: bool, expected: int) -> None:
+    """Scripts must be able to notice that hardware or simulator did not start."""
+    monkeypatch.setattr(main_module, "build_app", lambda profile, **kwargs: SimpleNamespace())
+    monkeypatch.setattr(
+        main_module, "ControlLoop", lambda components: SimpleNamespace(run=lambda: started)
+    )
+
+    assert main_module.main([]) == expected

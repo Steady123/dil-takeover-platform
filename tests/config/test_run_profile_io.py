@@ -357,3 +357,12 @@ def test_startup_centering_defaults_match_design() -> None:
     assert (cfg.enabled, cfg.target_deg, cfg.tolerance_deg, cfg.max_rate_deg_s) == (True, 0.0, 5.0, 10.0)
     assert (cfg.max_torque, cfg.max_tracking_error_deg, cfg.max_tracking_error_s) == (4000.0, 15.0, 2.0)
     assert (cfg.settle_velocity_deg_s, cfg.settle_time_s, cfg.settle_timeout_s) == (5.0, 0.3, 5.0)
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "utf-16"])
+def test_load_profile_accepts_windows_text_encodings(tmp_path, encoding):
+    """PowerShell and Windows editors save JSON with a BOM or as UTF-16."""
+    path = tmp_path / "profile.json"
+    path.write_text(json.dumps({"telemetry": {"file": "runs/manual.csv"}}), encoding=encoding)
+
+    assert load_profile(path).telemetry_file == "runs/manual.csv"

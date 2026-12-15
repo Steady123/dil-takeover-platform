@@ -78,3 +78,12 @@ def test_plot_with_empty_telemetry(tmp_path: Path) -> None:
     result = plot_fault_response(run_dir, out_path)
     assert result == out_path
     assert out_path.exists()
+
+
+def test_cli_message_is_printable_on_a_windows_pipe(tmp_path: Path, capsys) -> None:
+    """Redirected output uses cp1252 on Windows, which has no arrow character."""
+    from tools.plots.plot_fault_response import main
+
+    assert main([str(_build_run_dir(tmp_path)), "--out", str(tmp_path / "out.png")]) == 0
+
+    capsys.readouterr().out.encode("cp1252")
