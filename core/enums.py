@@ -63,14 +63,6 @@ class TakeoverReason(Enum):
     FAULT_INJECTION_DRIVER_OVERRIDE = "FAULT_INJECTION_DRIVER_OVERRIDE"
 
 
-class SoftAccelStrategy(Enum):
-    """Soft-accel throttle mixing strategy during AUTOMATED_DRIVING."""
-
-    REPLACE = "REPLACE"
-    ADDITIVE = "ADDITIVE"
-    MAX = "MAX"
-
-
 class ButtonAction(Enum):
     """Semantic actions triggered by the steering-wheel buttons."""
 

@@ -1,7 +1,5 @@
 """CarMaker DVA channel names and connection / filter constants."""
 
-from core.enums import SoftAccelStrategy
-
 
 class CarMakerConfig:
     """CarMaker TCP / DVA bridge constants."""
@@ -56,8 +54,3 @@ class CarMakerConfig:
     DVA_GAS_PEDAL = "VC.Gas"                    # 0.0–1.0
     DVA_BRAKE_PEDAL = "VC.Brake"                # 0.0–1.0
     DVA_SELECTOR_CTRL = "VC.SelectorCtrl"       # D=1, N=0, R=-1, P=-9
-
-    # --- Soft-accel mixing ---
-    # REPLACE: driver replaces IPGDriver. ADDITIVE: shadow + driver*factor. MAX: max().
-    SOFT_ACCEL_STRATEGY = SoftAccelStrategy.REPLACE
-    SOFT_ACCEL_ADDITIVE_FACTOR = 0.5

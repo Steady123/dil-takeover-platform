@@ -1,8 +1,6 @@
 """CarMaker TCP/DVA adapter package with lazy optional imports."""
 
-from infrastructure.simulator.carmaker.soft_accel_mixer import SoftAccelMixer
-
-__all__ = ["CarMakerSimulatorAdapter", "SoftAccelMixer"]
+__all__ = ["CarMakerSimulatorAdapter"]
 
 
 def __getattr__(name: str):
