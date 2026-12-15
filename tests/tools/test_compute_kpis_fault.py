@@ -548,7 +548,10 @@ def test_heading_error_peak_without_fault_end_lasts_to_the_end_of_the_file(tmp_p
 
 def test_heading_error_peak_without_fault_end_stops_at_the_recovery(tmp_path: Path) -> None:
     """Without an end event the recovery ends the window, as for the other peaks."""
-    events = [_FAULT_START_AT_1_S, {"time": 2.0, "frame": 2, "kind": "takeover_start", "details": "ABS_ANGLE"}]
+    events = [
+        _FAULT_START_AT_1_S,
+        {"time": 2.0, "frame": 2, "kind": "takeover_start", "details": "ABS_ANGLE"},
+    ]
     heading = {1.0: 0.01, 2.0: -0.05, 3.0: 0.02, 4.0: 0.4}
 
     fr = _heading_fault_response(

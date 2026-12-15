@@ -121,7 +121,7 @@ group is `{"fault_detected": false}`. All three fault modes (`ANGLE_OFFSET`,
 
 | Values | Window |
 |---|---|
-| Peaks, `smoothness_score`, `min_tlc_s` | Fault start to `fault_injection_end` or recovery, whichever comes first. Without both: to end of file |
+| Peaks, `smoothness_score`, `min_tlc_s` | Fault start to `fault_injection_end` or recovery, whichever comes first. If neither occurs: to end of file |
 | First driver input, recovery | Fault start to end of file |
 | `baseline_*` | The 5 s before the fault start |
 
