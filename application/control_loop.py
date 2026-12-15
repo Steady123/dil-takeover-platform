@@ -58,6 +58,8 @@ class ControlLoop:
         self._timer: LoopTimer = runtime.timer
         self._event_logger: EventLogger = runtime.event_logger
         self._artefacts = runtime.artefacts
+        # telemetry.csv and events.csv must share one time axis.
+        self._event_logger.sync_clock(self._logger.start_time)
 
         # Watchdog needs the previous cycle's torque.
         self._last_command: ControlCommand | None = None

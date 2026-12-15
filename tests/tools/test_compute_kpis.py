@@ -83,10 +83,16 @@ def test_autonomy_kpis_returns_nulls_when_no_automated_cycles(tmp_path: Path) ->
 
 def test_takeover_kpis_pairs_starts_and_ends(tmp_path: Path) -> None:
     events = [
+        {"time": 1.0, "frame": 0, "kind": "state_change", "details": "AUTOMATED_DRIVING->DRIVER_OVERRIDE"},
         {"time": 1.0, "frame": 0, "kind": "takeover_start", "details": "BRAKE_PEDAL"},
-        {"time": 1.5, "frame": 1, "kind": "takeover_end", "details": "BRAKE_PEDAL"},
-        {"time": 2.0, "frame": 2, "kind": "takeover_start", "details": "ABS_ANGLE"},
-        {"time": 2.2, "frame": 3, "kind": "takeover_end", "details": "ABS_ANGLE"},
+        {"time": 1.01, "frame": 1, "kind": "state_change", "details": "DRIVER_OVERRIDE->MANUAL_DRIVING"},
+        {"time": 1.01, "frame": 1, "kind": "takeover_end", "details": "BRAKE_PEDAL"},
+        {"time": 5.0, "frame": 2, "kind": "state_change", "details": "MANUAL_DRIVING->RE_ENGAGING"},
+        {"time": 5.2, "frame": 3, "kind": "state_change", "details": "RE_ENGAGING->AUTOMATED_DRIVING"},
+        {"time": 7.0, "frame": 4, "kind": "state_change", "details": "AUTOMATED_DRIVING->DRIVER_OVERRIDE"},
+        {"time": 7.0, "frame": 4, "kind": "takeover_start", "details": "ABS_ANGLE"},
+        {"time": 7.01, "frame": 5, "kind": "state_change", "details": "DRIVER_OVERRIDE->MANUAL_DRIVING"},
+        {"time": 7.01, "frame": 5, "kind": "takeover_end", "details": "ABS_ANGLE"},
     ]
     run_dir = _build_run_dir(tmp_path, [], events)
 
@@ -95,8 +101,10 @@ def test_takeover_kpis_pairs_starts_and_ends(tmp_path: Path) -> None:
     assert kpis["takeover"]["starts"] == 2
     assert kpis["takeover"]["ends"] == 2
     assert kpis["takeover"]["reasons"] == {"BRAKE_PEDAL": 1, "ABS_ANGLE": 1}
-    assert kpis["takeover"]["mean_duration_s"] == pytest.approx(0.35)
-    assert kpis["takeover"]["max_duration_s"] == pytest.approx(0.5)
+    # The duration is the time the driver steers, not the one-cycle detector pulse.
+    assert kpis["takeover"]["mean_duration_s"] == pytest.approx(4.0)
+    assert kpis["takeover"]["max_duration_s"] == pytest.approx(4.0)
+    assert kpis["takeover"]["unfinished"] == 1
 
 
 # =====================================================================

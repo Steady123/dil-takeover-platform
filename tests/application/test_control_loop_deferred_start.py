@@ -116,7 +116,10 @@ def _build_loop(events: list[str]) -> tuple[ControlLoop, _DeferredStartSimulator
     runtime = SimpleNamespace(
         display=display,
         timer=_FakeTimer(),
-        event_logger=SimpleNamespace(detect_and_log=lambda *_args, **_kwargs: None),
+        event_logger=SimpleNamespace(
+            detect_and_log=lambda *_args, **_kwargs: None,
+            sync_clock=lambda _start_time: None,
+        ),
         artefacts=_FakeArtefacts(),
     )
     components = SessionComponents(

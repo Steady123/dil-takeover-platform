@@ -172,6 +172,9 @@ def test_plot_tabbed_build_tabs_collects_one_figure_per_plotter(
         assert any(label.startswith("Takeover") for label in labels)
         # At least one tab carries an actual matplotlib Figure.
         assert any(fig is not None for _, fig, _ in tabs)
+        # Viewing a run must not add files to the recording.
+        assert "Fault Response" in labels
+        assert not (run_dir / "fault_response.png").exists()
     finally:
         # Free every figure created during the test to keep pyplot
         # state clean for the rest of the suite.
