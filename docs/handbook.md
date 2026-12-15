@@ -105,9 +105,16 @@ run segment, because writing during the run could disturb the timing. A segment
 ends when you stop the program or when the simulation stops or pauses. After a
 pause, the data continues in a **new** run directory.
 
-The recorded `profile.json` documents the settings of the run. Its structure
-differs from a profile file, so `--profile` does not accept it. Keep your own
-profile file if you want to repeat a run.
+To repeat a run, start the platform with the profile that was saved with it:
+
+```bash
+python main.py --profile runs/<run>/run_profile.json
+```
+
+Participant and condition are not part of the profile, so pass them again. The same
+behavior needs the same software version and the same constants in `config/`. The file
+`profile.json` next to it has a flat structure for the analysis tools; `--profile` does
+not accept it.
 
 Files and commands: [`quick_reference.md`](quick_reference.md). Columns:
 [`telemetry_columns.md`](telemetry_columns.md). Key figures: [`kpis.md`](kpis.md).

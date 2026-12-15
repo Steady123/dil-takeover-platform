@@ -8,7 +8,7 @@ from config.run_profile import RunProfile
 from config.system_config import SystemConfig
 
 # Bump these when the metadata contract, run-directory layout, or CSV columns change.
-RUN_METADATA_SCHEMA_VERSION = 2
+RUN_METADATA_SCHEMA_VERSION = 3
 TELEMETRY_SCHEMA_VERSION = 4
 EVENTS_SCHEMA_VERSION = 2
 
@@ -18,7 +18,10 @@ EVENTS_SCHEMA_VERSION = 2
 KPI_SCHEMA_VERSION = 2
 
 RUN_METADATA_FILE = "run_metadata.json"
+# Flat attribute layout. Plotters and evaluation scripts read these names, also in archived runs.
 PROFILE_FILE = "profile.json"
+# The same profile in the grouped layout that ``main.py --profile`` accepts.
+RUN_PROFILE_FILE = "run_profile.json"
 TELEMETRY_FILE = "telemetry.csv"
 EVENTS_FILE = "events.csv"
 
@@ -35,7 +38,11 @@ def build_run_metadata(
     participant_id: str = "",
     condition: str = "",
 ) -> dict[str, object]:
-    """Return the versioned run metadata manifest for ``profile``."""
+    """Return the versioned run metadata manifest for ``profile``.
+
+    ``files`` lists the intended files. The manifest is written first, so it also
+    names ``run_profile.json`` if saving that file fails afterwards.
+    """
     metadata: dict[str, object] = {
         "run_metadata_schema_version": RUN_METADATA_SCHEMA_VERSION,
         "telemetry_schema_version": TELEMETRY_SCHEMA_VERSION,
@@ -47,6 +54,7 @@ def build_run_metadata(
         "flush_policy": RUN_METADATA_FLUSH_POLICY,
         "files": {
             "profile": PROFILE_FILE,
+            "run_profile": RUN_PROFILE_FILE,
             "telemetry": TELEMETRY_FILE,
             "events": EVENTS_FILE,
         },

@@ -2,19 +2,23 @@
 from __future__ import annotations
 
 import json
+import logging
 from dataclasses import fields, is_dataclass
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
 from typing import Any
 
-from config.run_profile import RunProfile
+from config.run_profile import RunProfile, dump_profile
 from infrastructure.telemetry.run_schema import (
     PROFILE_FILE,
     RUN_METADATA_FILE,
+    RUN_PROFILE_FILE,
     TELEMETRY_FILE,
     build_run_metadata,
 )
+
+logger = logging.getLogger(__name__)
 
 # Default run-name marker emitted by ``RunProfile.telemetry_file``.
 # Derived from a fresh ``RunProfile`` so the two stay in lock-step if the
@@ -72,6 +76,11 @@ class RunManager:
             condition=self.condition,
         )
         self._write_profile_snapshot(run_dir / PROFILE_FILE, profile)
+        try:
+            dump_profile(profile, run_dir / RUN_PROFILE_FILE)
+        except (OSError, TypeError, ValueError) as e:
+            # The telemetry is saved after this step and must not be lost for a convenience file.
+            logger.warning("Could not save %s in %s: %s", RUN_PROFILE_FILE, run_dir, e)
         return run_dir.resolve()
 
     def resolve_telemetry_path(

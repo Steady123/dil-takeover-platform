@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from config.run_profile import RunProfile
+from config.run_profile import RunProfile, load_profile
 from config.run_profile.backends import SimulatorBackend, WheelBackend
 from config.system_config import SystemConfig
 from infrastructure.telemetry.run_manager import RunManager
@@ -16,7 +16,13 @@ from infrastructure.telemetry.run_schema import (
     RUN_METADATA_FILE,
     RUN_METADATA_FLUSH_POLICY,
     RUN_METADATA_SCHEMA_VERSION,
+    RUN_PROFILE_FILE,
     TELEMETRY_SCHEMA_VERSION,
+)
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+_STORED_PROFILES = sorted(
+    [*(_REPO_ROOT / "examples").rglob("*.json"), *(_REPO_ROOT / "studies").glob("*/*warn/*.json")]
 )
 
 
@@ -65,6 +71,38 @@ def test_profile_snapshot_is_written_and_round_trips(manager: RunManager) -> Non
     assert data["watchdog"]["enabled"] is True
 
 
+def test_stored_profiles_are_found() -> None:
+    """Guard against an empty parametrisation after a directory move."""
+    assert _STORED_PROFILES
+
+
+@pytest.mark.parametrize(
+    "source",
+    [None, *_STORED_PROFILES],
+    ids=lambda path: path.relative_to(_REPO_ROOT).as_posix() if path else "defaults",
+)
+def test_run_profile_can_be_loaded_again(manager: RunManager, source: Path | None) -> None:
+    """``run_profile.json`` gives back exactly the profile of the run."""
+    profile = load_profile(source) if source else RunProfile()
+
+    run_dir = manager.create_run_dir(profile)
+
+    assert load_profile(run_dir / RUN_PROFILE_FILE) == profile
+
+
+def test_failed_run_profile_does_not_block_the_run_directory(
+    manager: RunManager, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Telemetry is saved afterwards, so a failed ``run_profile.json`` is only logged."""
+    profile = RunProfile()
+    profile.carmaker_adapter.testrun_name = Path("Maneuvers")  # type: ignore[assignment]  # not JSON
+
+    path = manager.resolve_telemetry_path(profile)
+
+    assert path.parent.is_dir()
+    assert "Could not save run_profile.json" in caplog.text
+
+
 def test_run_metadata_records_schema_versions_and_flush_policy(manager: RunManager) -> None:
     """``run_metadata.json`` documents schema versions and RAM-only flushing."""
     profile = RunProfile(wheel=WheelBackend.MOCK, simulator=SimulatorBackend.MOCK)
@@ -84,6 +122,7 @@ def test_run_metadata_records_schema_versions_and_flush_policy(manager: RunManag
     assert data["flush_policy"] == RUN_METADATA_FLUSH_POLICY
     assert data["files"] == {
         "profile": "profile.json",
+        "run_profile": "run_profile.json",
         "telemetry": "telemetry.csv",
         "events": "events.csv",
     }
@@ -100,6 +139,7 @@ def test_resolve_telemetry_path_default_creates_run_dir(manager: RunManager) -> 
     assert path.parent.is_dir()
     assert (path.parent / RUN_METADATA_FILE).is_file()
     assert (path.parent / "profile.json").is_file()
+    assert (path.parent / RUN_PROFILE_FILE).is_file()
 
 
 def test_resolve_telemetry_path_explicit_is_honoured(
@@ -115,6 +155,7 @@ def test_resolve_telemetry_path_explicit_is_honoured(
     assert path == explicit
     assert path.parent.is_dir()
     assert not (path.parent / RUN_METADATA_FILE).exists()
+    assert not (path.parent / RUN_PROFILE_FILE).exists()
     # No run directory was allocated next to the explicit path.
     assert not any(p.name.startswith("20") for p in (tmp_path / "runs").glob("*")
                    if (tmp_path / "runs").exists())

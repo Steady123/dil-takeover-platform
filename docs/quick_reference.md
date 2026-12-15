@@ -98,7 +98,8 @@ setup are in `_PEDAL_SETUPS` in `config/hardware_config.py`.
 |---|---|
 | `telemetry.csv` | One row per control cycle, see [`telemetry_columns.md`](telemetry_columns.md) |
 | `events.csv` | State changes, takeovers, re-engage rejections, faults |
-| `profile.json` | Record of the settings; not usable with `--profile` |
+| `run_profile.json` | Profile of the run. Repeat the run with `python main.py --profile runs/<run>/run_profile.json`; pass `--participant` and `--condition` again and use the same software version and constants in `config/` |
+| `profile.json` | The same settings in a flat layout for the analysis tools; not usable with `--profile` |
 | `run_metadata.json` | Time, backends, loop frequency, schema versions, participant and condition |
 | `app.log` | Log messages from the moment of writing onward; earlier warnings appear only in the console |
 | `kpis.json` | Only after `compute_kpis` |

@@ -34,7 +34,8 @@ recording **ends**, so the time in the name is the time of saving.
 |---|---|
 | `telemetry.csv` | One row per control cycle. See [`telemetry_columns.md`](../docs/telemetry_columns.md). |
 | `events.csv` | Takeovers, state changes, faults. See the same document. |
-| `profile.json` | All settings of the run. For documentation only: its structure differs from the profiles in `examples/`, so `main.py --profile` does not accept it. |
+| `run_profile.json` | Profile of the run. [Repeat the run](../config/run_profile/README.md#how-profiles-work) with `main.py --profile` and this file. |
+| `profile.json` | The same settings in a flat layout, read by the analysis tools. `main.py --profile` does not accept it. |
 | `run_metadata.json` | Save time, backends, schema versions, participant and condition (from `main.py --participant` and `--condition`). |
 | `app.log` | Log messages from the moment of saving onwards, not from the recording itself. |
 

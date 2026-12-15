@@ -111,7 +111,8 @@ is the time of writing, not the start time.
 |---|---|
 | `telemetry.csv` | One row per control cycle |
 | `events.csv` | State changes, takeovers, faults. Only a header line in this first run, because nothing of that kind happens. |
-| `profile.json` | Record of all settings of the run |
+| `run_profile.json` | Profile of the run. [Repeat the run](config/run_profile/README.md#how-profiles-work) with `--profile` and this file |
+| `profile.json` | The same settings in a flat layout for the analysis tools |
 | `run_metadata.json` | Time, backends, loop frequency, participant and condition label |
 | `app.log` | Log messages from the moment of writing onward |
 
