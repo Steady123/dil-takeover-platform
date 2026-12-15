@@ -16,9 +16,11 @@ from infrastructure.telemetry.run_schema import KPI_SCHEMA_VERSION
 # of the ``tools`` package.
 from tools._data_helpers import (
     _to_float,
+    align_event_times,
     compute_ttc_series,
     compute_ttlc_series,
     filter_active_rows,
+    manual_phase_durations,
 )
 
 # =====================================================================
@@ -80,22 +82,13 @@ def _takeover_kpis(events: list[dict[str, str]]) -> dict[str, Any]:
         reason = e.get("details") or "UNKNOWN"
         reasons[reason] = reasons.get(reason, 0) + 1
 
-    durations = []
-    # Pair each start with the next end (ends without prior start are ignored).
-    pending: float | None = None
-    for ev in events:
-        kind = ev.get("kind")
-        t = _to_float(ev.get("time"))
-        if kind == "takeover_start" and t is not None:
-            pending = t
-        elif kind == "takeover_end" and pending is not None and t is not None:
-            durations.append(t - pending)
-            pending = None
+    durations, unfinished = manual_phase_durations(events)
 
     return {
         "starts": len(starts),
         "ends": len(ends),
         "reasons": reasons,
+        "unfinished": unfinished,
         "mean_duration_s": round(sum(durations) / len(durations), 3) if durations else None,
         "max_duration_s": round(max(durations), 3) if durations else None,
     }
@@ -221,11 +214,18 @@ def _fault_response_kpis(
     fault_end_ev = None
     warning_ev = None
     takeover_start_ev = None
+    last_takeover_ev = None
+    takeover_is_injected = False
 
     for ev in events:
         kind = ev.get("kind")
         if kind == "fault_injection_start" and fault_start_ev is None:
             fault_start_ev = ev
+            # In DRIVER_OVERRIDE mode the fault is the takeover. It is logged
+            # before the fault start of the same frame.
+            if last_takeover_ev is not None and ev.get("frame") and last_takeover_ev.get("frame") == ev["frame"]:
+                takeover_start_ev = last_takeover_ev
+                takeover_is_injected = True
         elif kind == "fault_injection_end" and fault_end_ev is None:
             fault_end_ev = ev
         elif kind == "fault_warning_shown" and warning_ev is None:
@@ -233,6 +233,8 @@ def _fault_response_kpis(
         # Only capture a takeover that occurred *after* fault onset.
         elif kind == "takeover_start" and fault_start_ev is not None and takeover_start_ev is None:
             takeover_start_ev = ev
+        if kind == "takeover_start":
+            last_takeover_ev = ev
 
     if fault_start_ev is None:
         return {"fault_detected": False}
@@ -299,15 +301,17 @@ def _fault_response_kpis(
         if baseline_speeds else None
     )
 
-    # 2. Reaction times from events
+    # 2. Reaction times from events. A takeover injected by the fault itself is
+    # not a driver reaction.
+    driver_takeover_time = None if takeover_is_injected else takeover_time
     reaction_onset_to_takeover = (
-        round(takeover_time - fault_start_time, 4)
-        if takeover_time is not None and fault_start_time is not None
+        round(driver_takeover_time - fault_start_time, 4)
+        if driver_takeover_time is not None and fault_start_time is not None
         else None
     )
     reaction_warning_to_takeover = (
-        round(takeover_time - warning_time, 4)
-        if takeover_time is not None and warning_time is not None
+        round(driver_takeover_time - warning_time, 4)
+        if driver_takeover_time is not None and warning_time is not None
         else None
     )
 
@@ -639,6 +643,7 @@ def compute(run_dir: Path) -> dict[str, Any]:
 
     _, rows = _load_csv(telemetry_path)
     _, events = _load_csv(events_path)
+    events = align_event_times(events, rows)
 
     # Drop INIT/IDLE bookkeeping frames before aggregation so KPIs
     # describe the active portion of the run only. The full row list

@@ -15,6 +15,7 @@ import numpy as np
 sys.path.append(str(Path(__file__).resolve().parents[2]))
 
 from tools._data_helpers import (  # noqa: E402
+    align_event_times,
     compute_ttc_series,
     compute_ttlc_series,
     read_csv_rows,
@@ -59,8 +60,8 @@ def _finite_pairs(xs, ys):
 # =====================================================================
 
 
-def _load_events(path: Path) -> dict[str, float | None]:
-    """Load key event timestamps from events.csv."""
+def _load_events(path: Path, telemetry_rows: list[dict[str, str]]) -> dict[str, float | None]:
+    """Load key event times from events.csv on the time axis of the telemetry."""
     markers: dict[str, float | None] = {
         "fault_start": None,
         "fault_end": None,
@@ -69,8 +70,7 @@ def _load_events(path: Path) -> dict[str, float | None]:
     }
     if not path.exists():
         return markers
-    rows = read_csv_rows(path)
-    for ev in rows:
+    for ev in align_event_times(read_csv_rows(path), telemetry_rows):
         kind = ev.get("kind")
         t_str = ev.get("time")
         if not t_str:
@@ -159,7 +159,7 @@ def plot_fault_response(run_dir: Path, out_path: Path | None = None) -> Path:
     events_path = run_dir / "events.csv"
 
     rows = read_csv_rows(telemetry_path)
-    markers = _load_events(events_path)
+    markers = _load_events(events_path, rows)
     kpis = _load_kpis(run_dir)
 
     times = _col_float(rows, "time")

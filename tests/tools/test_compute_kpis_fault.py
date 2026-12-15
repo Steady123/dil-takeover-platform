@@ -435,3 +435,56 @@ def test_speed_based_kpis_use_metres_per_second(tmp_path: Path) -> None:
     # 72 km/h = 20 m/s; TLC = 1 m / (20 m/s * sin(0.1 rad))
     assert fr["baseline_vehicle_speed_m_s"] == pytest.approx(20.0)
     assert fr["min_tlc_s"] == pytest.approx(1.0 / (20.0 * math.sin(heading_rad)), abs=1e-3)
+
+
+def _write_run(run_dir: Path, rows: list[dict[str, object]], events: list[dict[str, object]]) -> Path:
+    run_dir.mkdir()
+    _write_csv(run_dir / "telemetry.csv", ["frame", *_TELEMETRY_FIELDS], rows)
+    _write_csv(run_dir / "events.csv", _EVENT_FIELDS, events)
+    return run_dir
+
+
+def test_events_are_matched_to_telemetry_by_frame(tmp_path: Path) -> None:
+    """Old recordings have an offset between the clocks of the two files."""
+    rows = [
+        {"frame": i, "time": 10.4 + 0.1 * i, "state": "AUTOMATED_DRIVING",
+         "sim_effective_target_angle": 0.0, "real_wheel_angle": 0.0,
+         "real_wheel_velocity": 50.0 if i >= 5 else 0.0, "takeover_flag": 0}
+        for i in range(10)
+    ]
+    events = [
+        # The event clock started 0.4 s after the telemetry clock.
+        {"time": 10.2, "frame": 2, "kind": "fault_injection_start",
+         "details": "mode=ANGLE_OFFSET;trigger_distance_m=1.0;target_delta_deg=5.0"},
+    ]
+
+    fr = compute_kpis.compute(_write_run(tmp_path / "run_clock", rows, events))["fault_response"]
+
+    assert fr["reaction_time_onset_to_input_s"] == pytest.approx(0.3)
+
+
+def test_injected_takeover_is_found_but_is_no_driver_reaction(tmp_path: Path) -> None:
+    """In DRIVER_OVERRIDE mode the takeover is logged before the fault start."""
+    rows = [
+        {"frame": 0, "time": 1.0, "state": "AUTOMATED_DRIVING", "takeover_flag": 0,
+         "sim_effective_target_angle": 8.0, "real_wheel_angle": 0.0},
+        {"frame": 1, "time": 1.1, "state": "DRIVER_OVERRIDE", "takeover_flag": 1,
+         "sim_effective_target_angle": 8.0, "real_wheel_angle": 0.0},
+        {"frame": 2, "time": 1.2, "state": "MANUAL_DRIVING", "takeover_flag": 0,
+         "sim_effective_target_angle": 8.0, "real_wheel_angle": 0.0},
+        {"frame": 3, "time": 1.3, "state": "MANUAL_DRIVING", "takeover_flag": 0,
+         "sim_effective_target_angle": 1.0, "real_wheel_angle": 0.0},
+    ]
+    events = [
+        {"time": 1.1, "frame": 1, "kind": "state_change", "details": "AUTOMATED_DRIVING->DRIVER_OVERRIDE"},
+        {"time": 1.1, "frame": 1, "kind": "takeover_start", "details": "FAULT_INJECTION_DRIVER_OVERRIDE"},
+        {"time": 1.1, "frame": 1, "kind": "fault_injection_start",
+         "details": "mode=DRIVER_OVERRIDE;trigger_distance_m=1.0;target_delta_deg=0.0"},
+        {"time": 1.2, "frame": 2, "kind": "fault_injection_end", "details": ""},
+    ]
+
+    fr = compute_kpis.compute(_write_run(tmp_path / "run_override", rows, events))["fault_response"]
+
+    assert fr["takeover_reason"] == "FAULT_INJECTION_DRIVER_OVERRIDE"
+    assert fr["recovery_time_s"] == pytest.approx(0.2)
+    assert fr["reaction_time_onset_to_takeover_s"] is None
