@@ -9,9 +9,9 @@ Open the named files next to it. Terms are explained in the
 1. **`main.py`** loads the profile given with `--profile`. Without one, it uses the
    defaults in `config/run_profile/run_profile.py` (mock wheel, mock simulator).
 2. **`build()`** in `application/app_builder.py` creates all components:
-   1. It makes a copy of the profile with all cycle counts scaled to
-      `SystemConfig.LOOP_HZ`, checks the profile with `validate_profile()`, and
-      applies the hardware setup from `hardware.setup`.
+   1. It checks the profile with `validate_profile()`, makes a copy of it with all
+      cycle counts scaled to `SystemConfig.LOOP_HZ`, and applies the hardware setup
+      from `hardware.setup`.
    2. It creates the wheel and the simulator. The CarMaker adapter connects here,
       loads the configured TestRun, and starts its worker thread.
    3. It creates takeover detector, PID controller and steering-feel model and

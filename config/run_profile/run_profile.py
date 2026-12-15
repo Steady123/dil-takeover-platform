@@ -1,7 +1,9 @@
 """Full runtime profile for one steer-by-wire session."""
 from __future__ import annotations
 
-from dataclasses import dataclass, field, replace
+from copy import deepcopy
+from dataclasses import dataclass, field, fields, is_dataclass
+from typing import Any
 
 from config.run_profile.algorithm_configs import (
     PIDConfig,
@@ -80,56 +82,19 @@ class RunProfile:
     cluster_port: int = 8765
 
     def scaled_for_loop_hz(self, loop_hz: int | float | None = None) -> RunProfile:
-        """Return runtime thresholds scaled from the profile's 100 Hz baseline."""
+        """Return a separate copy with every ``*_cycles`` field scaled from 100 Hz to the loop rate."""
         rate = SystemConfig.resolve_loop_hz(loop_hz)
-        cycle_count = lambda value: SystemConfig.scale_cycle_count(value, rate)
-        per_cycle_value = lambda value: SystemConfig.scale_per_cycle_value(value, rate)
+        runtime = deepcopy(self)
+        _scale_cycle_counts(runtime, rate)
 
-        return replace(
-            self,
-            takeover=replace(
-                self.takeover,
-                startup_grace_cycles=cycle_count(self.takeover.startup_grace_cycles),
-                hard_enter_cycles=cycle_count(self.takeover.hard_enter_cycles),
-                hard_exit_cycles=cycle_count(self.takeover.hard_exit_cycles),
-                soft_enter_cycles=cycle_count(self.takeover.soft_enter_cycles),
-                soft_exit_cycles=cycle_count(self.takeover.soft_exit_cycles),
-            ),
-            re_engage=replace(
-                self.re_engage,
-                validation_cycles=cycle_count(self.re_engage.validation_cycles),
-                grace_cycles=cycle_count(self.re_engage.grace_cycles),
-            ),
-            dwell=replace(
-                self.dwell,
-                min_override_dwell_cycles=cycle_count(
-                    self.dwell.min_override_dwell_cycles
-                ),
-                min_manual_dwell_cycles=cycle_count(
-                    self.dwell.min_manual_dwell_cycles
-                ),
-            ),
-            watchdog=replace(
-                self.watchdog,
-                max_loop_dt_s=per_cycle_value(self.watchdog.max_loop_dt_s),
-                loop_overrun_max_cycles=cycle_count(
-                    self.watchdog.loop_overrun_max_cycles
-                ),
-                stale_sim_max_cycles=cycle_count(
-                    self.watchdog.stale_sim_max_cycles
-                ),
-                endstop_max_cycles=cycle_count(self.watchdog.endstop_max_cycles),
-                stall_max_cycles=cycle_count(self.watchdog.stall_max_cycles),
-                mismatch_max_cycles=cycle_count(self.watchdog.mismatch_max_cycles),
-                runaway_angle_rate_deg=per_cycle_value(
-                    self.watchdog.runaway_angle_rate_deg
-                ),
-                runaway_max_cycles=cycle_count(self.watchdog.runaway_max_cycles),
-                stuck_fault_max_cycles=cycle_count(
-                    self.watchdog.stuck_fault_max_cycles
-                ),
-            ),
+        # These two are limits per cycle, not counts. A shorter cycle allows less time and
+        # less wheel movement, so they shrink when the loop rate rises.
+        watchdog = runtime.watchdog
+        watchdog.max_loop_dt_s = SystemConfig.scale_per_cycle_value(watchdog.max_loop_dt_s, rate)
+        watchdog.runaway_angle_rate_deg = SystemConfig.scale_per_cycle_value(
+            watchdog.runaway_angle_rate_deg, rate
         )
+        return runtime
 
     def summary(self) -> str:
         """One-line summary suitable for terminal output."""
@@ -148,3 +113,14 @@ class RunProfile:
             f"FaultInj={fault_summary} | "
             f"Warning={'ON' if self.fault_injection.steering.warning_triangle_enabled else 'OFF'}"
         )
+
+
+def _scale_cycle_counts(config: Any, loop_hz: float) -> None:
+    """Scale all ``*_cycles`` fields of a config dataclass and its nested dataclasses in place."""
+    for item in fields(config):
+        value = getattr(config, item.name)
+        if is_dataclass(value):
+            _scale_cycle_counts(value, loop_hz)
+        elif item.name.endswith("_cycles"):
+            name = f"{type(config).__name__}.{item.name}"
+            setattr(config, item.name, SystemConfig.scale_cycle_count(value, loop_hz, name=name))

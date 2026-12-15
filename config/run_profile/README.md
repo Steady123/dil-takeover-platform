@@ -130,7 +130,7 @@ it starts; the profile file stays unchanged.
 
 | Fields | Conversion | Example at 200 Hz |
 |---|---|---|
-| All fields ending in `_cycles` (in `algorithms.takeover.threshold`, `transitions.re_engage`, `transitions.dwell`, `safety.watchdog`) | `ceil(value * LOOP_HZ / 100)` | 20 -> 40 |
+| All integer fields ending in `_cycles`, in every section | `ceil(value * LOOP_HZ / 100)` | 20 -> 40 |
 | `safety.watchdog.max_loop_dt_s`, `safety.watchdog.runaway_angle_rate_deg` | `value * 100 / LOOP_HZ` | 0.020 -> 0.010 |
 
 All other fields, including every other time in seconds or milliseconds, are

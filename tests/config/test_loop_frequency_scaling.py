@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
+from dataclasses import asdict, dataclass, field, fields, is_dataclass
+
 import pytest
 
 from config.run_profile import (
@@ -72,6 +75,83 @@ def test_scaled_profile_converts_cycle_and_per_cycle_values_without_mutation() -
     assert profile.takeover.hard_enter_cycles == 10
     assert profile.re_engage.validation_cycles == 20
     assert profile.watchdog.max_loop_dt_s == pytest.approx(0.020)
+
+
+def _leaves(section: dict, path: str = "") -> Iterator[tuple[str, object]]:
+    """Yield the dotted path and the value of every setting in ``asdict(profile)``."""
+    for name, value in section.items():
+        if isinstance(value, dict):
+            yield from _leaves(value, f"{path}{name}.")
+        else:
+            yield f"{path}{name}", value
+
+
+def _set_cycle_counts(config: object, value: int) -> None:
+    """Set every ``*_cycles`` field of a config dataclass and its nested dataclasses."""
+    for item in fields(config):
+        if is_dataclass(getattr(config, item.name)):
+            _set_cycle_counts(getattr(config, item.name), value)
+        elif item.name.endswith("_cycles"):
+            setattr(config, item.name, value)
+
+
+def test_every_cycle_field_of_the_profile_is_scaled_and_nothing_else_changes() -> None:
+    profile = RunProfile()
+    # Some counts default to 0, which looks the same scaled and unscaled.
+    _set_cycle_counts(profile, 7)
+    before = dict(_leaves(asdict(profile)))
+    after = dict(_leaves(asdict(profile.scaled_for_loop_hz(200))))
+
+    expected = dict(before)
+    cycle_fields = [path for path in before if path.endswith("_cycles")]
+    assert cycle_fields
+    for path in cycle_fields:
+        expected[path] = 14
+    for path in ("watchdog.max_loop_dt_s", "watchdog.runaway_angle_rate_deg"):
+        expected[path] = before[path] / 2
+
+    assert after == expected
+    assert dict(_leaves(asdict(profile))) == before
+
+
+def test_new_cycle_field_needs_no_registration() -> None:
+    @dataclass
+    class InnerConfig:
+        hold_cycles: int = 7
+
+    @dataclass
+    class NewFeatureConfig:
+        wait_cycles: int = 20
+        wait_time_s: float = 0.2
+        inner: InnerConfig = field(default_factory=InnerConfig)
+
+    @dataclass
+    class ExtendedProfile(RunProfile):
+        new_feature: NewFeatureConfig = field(default_factory=NewFeatureConfig)
+
+    runtime = ExtendedProfile().scaled_for_loop_hz(200)
+
+    assert runtime.new_feature == NewFeatureConfig(
+        wait_cycles=40, wait_time_s=0.2, inner=InnerConfig(hold_cycles=14)
+    )
+
+
+def test_changing_the_scaled_copy_leaves_the_profile_unchanged() -> None:
+    profile = RunProfile()
+    runtime = profile.scaled_for_loop_hz(100)
+    assert runtime == profile
+
+    runtime.pid.Kp += 1.0
+    runtime.watchdog.stall_max_cycles += 1
+    runtime.fault_injection.steering.seat_relay_vibration.channels.append(3)
+
+    assert profile == RunProfile()
+
+
+def test_negative_cycle_count_is_reported_with_its_field_name() -> None:
+    profile = RunProfile(re_engage=ReEngageConfig(grace_cycles=-1))
+    with pytest.raises(ValueError, match=r"ReEngageConfig\.grace_cycles must be non-negative, got -1"):
+        profile.scaled_for_loop_hz(100)
 
 
 def test_cycle_scaling_rejects_invalid_rate_and_negative_counts() -> None:
