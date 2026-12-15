@@ -24,6 +24,7 @@ from config.run_profile.fault_injection_config import (
 )
 from config.run_profile.hardware_setup_config import HardwareSetupConfig
 from config.run_profile.mock_sim_config import MockSimConfig
+from config.run_profile.mock_wheel_config import MockPedal, MockWheelConfig
 from config.run_profile.orchestration_configs import (
     BlendingConfig,
     ManualWriteConfig,
@@ -76,6 +77,9 @@ __all__ = [
     "CarMakerAdapterConfig",
     # Mock Simulator
     "MockSimConfig",
+    # Mock Wheel
+    "MockPedal",
+    "MockWheelConfig",
     # Hardware
     "HardwareSetupConfig",
     # Main Profile

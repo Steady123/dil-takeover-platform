@@ -1,0 +1,7 @@
+{
+  "mock_wheel": {
+    "pedal_value": 0.5,
+    "pedal_start_s": 4.0,
+    "autopilot_button_time_s": 10.0
+  }
+}

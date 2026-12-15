@@ -44,6 +44,7 @@ _LAYOUT: dict[str, Any] = {
     },
     "manual_writes": "manual_writes",
     "simulators": {"mock": "mock_sim", "carmaker_adapter": "carmaker_adapter"},
+    "mock_wheel": "mock_wheel",
     "fault_injection": {"steering": "fault_injection.steering"},
     "audio_cues": "audio_cues",
     "safety": {"watchdog": "watchdog"},

@@ -12,7 +12,7 @@ from domain.algorithms.steering_control.pid_angle_controller import PidAngleCont
 from domain.algorithms.steering_feel.scheduled_steering_feel_model import ScheduledSteeringFeelModel
 from domain.algorithms.takeover_detection.threshold_takeover_model import ThresholdTakeoverModel
 from domain.orchestration.steering_orchestrator import SteeringOrchestrator
-from infrastructure.hardware.mock import MockPedalConfig, MockWheel
+from infrastructure.hardware.mock import MockWheel
 from infrastructure.simulator.carmaker.mock import MockCarMakerParametric
 
 # =================================================================

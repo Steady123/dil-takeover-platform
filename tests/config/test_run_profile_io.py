@@ -10,7 +10,9 @@ import pytest
 
 from config.run_profile import (
     PROFILE_SCHEMA_VERSION,
+    FaultInjectionConfig,
     HardwareSetupConfig,
+    MockPedal,
     RunProfile,
     SimulatorBackend,
     SteeringFaultInjectionConfig,
@@ -22,6 +24,7 @@ from config.run_profile import (
     load_profile,
     profile_from_mapping,
 )
+from config.run_profile.profile_io import _LAYOUT
 from core.enums import SystemState
 
 
@@ -180,40 +183,37 @@ def test_dumps_profile_uses_readable_top_level_order() -> None:
     assert list(data)[:4] == ["schema_version", "wheel", "simulator", "hardware"]
 
 
+def _layout_paths(layout: dict) -> list[str]:
+    """Return every ``RunProfile`` attribute path that the JSON layout refers to."""
+    paths = []
+    for spec in layout.values():
+        paths += _layout_paths(spec) if isinstance(spec, dict) else [spec]
+    return paths
+
+
 def test_grouped_layout_covers_all_run_profile_fields() -> None:
-    represented_fields = {
-        "wheel",
-        "simulator",
-        "hardware",
-        "steering_model",
-        "takeover_strategy",
-        "auto_control_strategy",
-        "pid",
-        "takeover",
-        "scheduled_steering_feel",
-        "blending",
-        "re_engage",
-        "dwell",
-        "takeover_vibration",
-        "manual_writes",
-        "orchestrator",
-        "carmaker_adapter",
-        "mock_sim",
-        "fault_injection",
-        "audio_cues",
-        "watchdog",
-        "telemetry_file",
-        "display_mode",
-        "cluster_host",
-        "cluster_port",
+    """A field without a ``_LAYOUT`` entry can neither be loaded nor dumped."""
+    layout_paths = set(_layout_paths(_LAYOUT))
+    # The layout refers to the groups inside fault_injection one by one.
+    profile_paths = {field.name for field in fields(RunProfile)} - {"fault_injection"}
+    profile_paths |= {f"fault_injection.{field.name}" for field in fields(FaultInjectionConfig)}
+
+    assert profile_paths - layout_paths == set(), "fields without a _LAYOUT entry"
+    assert layout_paths - profile_paths == set(), "_LAYOUT entries without a field"
+
+
+def test_profile_from_mapping_loads_mock_wheel() -> None:
+    section = {
+        "pedal": "ACCELERATOR",
+        "pedal_value": 1,
+        "pedal_start_s": 4,
+        "pedal_duration_s": 0.5,
+        "autopilot_button_time_s": 9.5,
     }
+    profile = profile_from_mapping({"mock_wheel": section})
 
-    run_profile_fields = {field.name for field in fields(RunProfile)}
-    missing_from_layout = run_profile_fields - represented_fields
-    stale_layout_fields = represented_fields - run_profile_fields
-
-    assert not missing_from_layout, f"missing layout coverage: {sorted(missing_from_layout)}"
-    assert not stale_layout_fields, f"stale layout fields: {sorted(stale_layout_fields)}"
+    assert profile.mock_wheel.pedal is MockPedal.ACCELERATOR
+    assert json.loads(dumps_profile(profile))["mock_wheel"] == section
 
 
 def test_steering_fault_config_is_reexported() -> None:

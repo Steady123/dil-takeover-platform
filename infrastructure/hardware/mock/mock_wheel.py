@@ -2,11 +2,12 @@
 import math
 import time
 
+from config.run_profile.mock_wheel_config import MockWheelConfig
 from core.context import ControlLoopContext
 from core.results import ControlCommand
 from infrastructure.hardware.base_wheel import BaseWheel
 from infrastructure.hardware.mock.mock_buttons import MockButtonConfig, MockButtons
-from infrastructure.hardware.mock.mock_pedals import MockPedalConfig, MockPedals
+from infrastructure.hardware.mock.mock_pedals import MockPedals
 
 
 class MockWheel(BaseWheel):
@@ -15,7 +16,7 @@ class MockWheel(BaseWheel):
     def __init__(
         self,
         sine_test_mode: bool = False,
-        pedal_config: MockPedalConfig | None = None,
+        driver_input: MockWheelConfig | None = None,
         button_config: MockButtonConfig | None = None,
     ):
         """Initialise MockWheel with physics defaults and delegated input simulators."""
@@ -41,8 +42,9 @@ class MockWheel(BaseWheel):
         self._friction_coeff = 0
 
         # --- DELEGATED INPUT SIMULATORS ---
-        self._pedals = MockPedals(pedal_config)
-        self._buttons = MockButtons(button_config)
+        driver_input = driver_input or MockWheelConfig()
+        self._pedals = MockPedals(driver_input)
+        self._buttons = MockButtons(driver_input, button_config)
 
     def update_context(self, context: ControlLoopContext) -> None:
         """Advance the mock steering-wheel physics by one step and write inputs into the context."""
@@ -105,7 +107,7 @@ class MockWheel(BaseWheel):
         # --- Delegated inputs ---
         elapsed = current_time - self.start_time
         self._pedals.update(context, elapsed)
-        self._buttons.update(context, current_time)
+        self._buttons.update(context, elapsed)
 
     # =================================================================
     # Condition Effect Simulation

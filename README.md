@@ -127,8 +127,13 @@ python -m tools.plots.plot_run runs/<run-dir>/ all
 
 The first command writes `kpis.json` into the run directory, the second writes
 PNG files into its `plots/` folder. Plots about takeovers stay mostly empty for
-this run. To record a takeover without hardware, continue with
-[`examples/README.md`](examples/README.md#a-takeover-without-hardware).
+this run. To record a takeover without hardware, let the mock wheel press the
+brake; what happens is explained in
+[`examples/README.md`](examples/README.md#a-takeover-without-hardware):
+
+```bash
+python main.py --profile examples/profiles/mock_takeover_example.json
+```
 
 ## Change settings with a profile
 

@@ -22,6 +22,7 @@ In the Windows command prompt (`cmd`), use `copy` and backslashes instead of
 | File | Wheel | Simulator | Needs | Use it for |
 |---|---|---|---|---|
 | [`profiles/default_mock_profile.json`](profiles/default_mock_profile.json) | `MOCK` | `MOCK` | Nothing | Run without hardware, with the instrument cluster switched on |
+| [`profiles/mock_takeover_example.json`](profiles/mock_takeover_example.json) | `MOCK` | `MOCK` | Nothing | Takeover by brake and return to automated driving, [see below](#a-takeover-without-hardware) |
 | [`profiles/csl_dd_carmaker_profile.json`](profiles/csl_dd_carmaker_profile.json) | `SDL2` | `CARMAKER` | CarMaker, Fanatec CSL DD with pedals connected to the wheel base | Setup `CSL_DD_SETUP` |
 | [`profiles/driving_simulator_hm_carmaker_profile.json`](profiles/driving_simulator_hm_carmaker_profile.json) | `SDL2` | `CARMAKER` | CarMaker, wheel on SDL2 device 2, separate pedals on device 0 | Setup `DRIVING_SIMULATOR_HM` |
 | [`profiles/carmaker_with_testrun_example.json`](profiles/carmaker_with_testrun_example.json) | `SDL2` | `CARMAKER` | As above, plus the TestRun named in the profile | Load and start a CarMaker scenario automatically |
@@ -42,9 +43,9 @@ Notes:
   is a placeholder and not part of this repository. Replace it with a TestRun of
   your CarMaker project. Details:
   [`docs/carmaker_testrun_selection.md`](../docs/carmaker_testrun_selection.md).
-- **Instrument cluster:** the files in `profiles/` use `"display": {"mode": "BOTH"}`,
-  so console and cluster run together. Open `cluster_ui/index.html` in a browser
-  to see it. `csl_dd_carmaker_profile.json` and `carmaker_with_testrun_example.json`
+- **Instrument cluster:** except for `mock_takeover_example.json`, the files in
+  `profiles/` use `"display": {"mode": "BOTH"}`, so console and cluster run
+  together. Open `cluster_ui/index.html` in a browser to see it. `csl_dd_carmaker_profile.json` and `carmaker_with_testrun_example.json`
   set `cluster_host` to `0.0.0.0`: every device in the network can then read the
   data without a login. Use `127.0.0.1` if the browser runs on the same PC. See
   [`cluster_ui/README.md`](../cluster_ui/README.md).
@@ -59,30 +60,25 @@ Notes:
 
 ## A takeover without hardware
 
-This profile injects a driver takeover after 150 m, in the middle of the mock
-lane change. Save it as `my_takeover.json` in the repository root:
-
-```json
-{
-  "fault_injection": {
-    "steering": {
-      "enabled": true,
-      "mode": "DRIVER_OVERRIDE",
-      "trigger_distance_m": 150.0
-    }
-  }
-}
-```
+In [`profiles/mock_takeover_example.json`](profiles/mock_takeover_example.json)
+the mock wheel acts like a driver: it presses the brake after 4 s, in the middle
+of the mock lane change, and the autopilot button after 10 s.
 
 ```bash
-python main.py --profile my_takeover.json --participant P01 --condition demo
+python main.py --profile examples/profiles/mock_takeover_example.json --participant P01 --condition demo
 ```
 
-The status line changes from `AUTOMATED_DRIVING` to `DRIVER_OVERRIDE` and, one
-cycle later, to `MANUAL_DRIVING`. Stop with Ctrl+C after about 10 s.
-`events.csv` then contains the state changes and the takeover, and
-`run_metadata.json` contains the two labels. The fault modes are compared in
-[`docs/system_tour.md`](../docs/system_tour.md#inside-the-orchestrator-step-3).
+| Time | What happens | State |
+|---|---|---|
+| 0 s | The program starts | `AUTOMATED_DRIVING` |
+| 4 s | The brake is pressed to 50 % for 1 s | 0.1 s later `DRIVER_OVERRIDE`, after one more cycle `MANUAL_DRIVING` |
+| 10 s | The autopilot button is pressed | `RE_ENGAGING` for 0.2 s, then `AUTOMATED_DRIVING` |
+
+Stop with Ctrl+C after about 12 s. `events.csv` then contains the state changes
+and the takeover with its reason `BRAKE_PEDAL`, and `run_metadata.json` contains
+the two labels. To try other times or the accelerator, copy the profile and change
+the fields of
+[`mock_wheel`](../config/run_profile/README.md#mock_wheel).
 
 ## Add an example
 

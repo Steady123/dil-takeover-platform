@@ -21,7 +21,8 @@ every shell. Ready-made profiles are in [`examples/`](../../examples/README.md).
 - [Fields](#fields): [backends and hardware](#backends-and-hardware),
   [orchestrator](#orchestrator), [algorithms](#algorithms),
   [transitions](#transitions), [manual writes](#manual_writes),
-  [simulators](#simulators), [fault injection](#fault_injectionsteering),
+  [simulators](#simulators), [mock wheel](#mock_wheel),
+  [fault injection](#fault_injectionsteering),
   [audio cues](#audio_cues), [watchdog](#safetywatchdog),
   [telemetry](#telemetry), [display](#display)
 - [Settings for restricted target modes](#settings-for-restricted-target-modes)
@@ -99,6 +100,8 @@ program exits with code 1. A `UserWarning` is printed and the session continues.
 | cue `volume` | 0.0 to 1.0 | audio and cue enabled |
 | cue `cooldown_s`, `max_duration_s` | >= 0 | audio and cue enabled |
 | cue `file_path` | empty or ending in `.mp3` | audio and cue enabled |
+| `mock_wheel.pedal_value` | 0.0 to 1.0 | always |
+| `mock_wheel`: `pedal_start_s`, `pedal_duration_s`, `autopilot_button_time_s` | finite and >= 0 | always |
 
 Two more errors come from the components that use the value:
 `orchestrator.post_init_state` must be `AUTOMATED_DRIVING` or `MANUAL_DRIVING`,
@@ -109,6 +112,7 @@ used.
 
 | Condition | Why it matters |
 |---|---|
+| `mock_wheel` differs from the defaults while `wheel` is not `MOCK` | The scripted driver input is ignored |
 | `runaway_max_cycles` <= ceil(`max_angle_error_abs_deg` / `runaway_angle_rate_deg`) + `hard_enter_cycles` | The watchdog can report a driver takeover as fault `RUNAWAY_ANGLE` |
 | `max_vel_error_deg_s` > `mismatch_velocity_threshold` while `torque_hard_threshold` is 0 | The watchdog can report a driver takeover as fault `TORQUE_DIRECTION_MISMATCH` |
 | `stall_torque_threshold` or `mismatch_torque_threshold` > 32000 (`MAX_SAFE_TORQUE_COMMAND`) | The check can never fire; the torque limit fires first |
@@ -373,6 +377,36 @@ Only the block of the selected `simulator` is used.
 How to use the first three fields:
 [`docs/carmaker_testrun_selection.md`](../../docs/carmaker_testrun_selection.md).
 
+### `mock_wheel`
+
+Lets the mock wheel act like a driver, so that you can cause a takeover without
+hardware: it presses one pedal and, if you want, the autopilot button. Needs
+`wheel: "MOCK"`. With the defaults it presses nothing.
+
+| Field | Type | Default | Unit | Meaning |
+|---|---|---|---|---|
+| `pedal` | enum | `"BRAKE"` | | Pedal to press: `BRAKE` or `ACCELERATOR` |
+| `pedal_value` | float | `0.0` | fraction | How far the pedal is pressed; 0 does not press it |
+| `pedal_start_s` | float | `3.0` | s | Time of the pedal press |
+| `pedal_duration_s` | float | `1.0` | s | How long the pedal is pressed |
+| `autopilot_button_time_s` | float | `0.0` | s | Time at which the autopilot button is pressed once; 0 does not press it |
+
+- All times count from the start of the program, like the mock manoeuvre, and the
+  sequence runs once. With CarMaker, the wait for the simulation counts too
+  (`auto_start_delay_s` alone is 5 s), so choose later times. A press during the
+  wait has no effect.
+- The brake causes a takeover above `brake_takeover_threshold` (0.1), the
+  accelerator from `hard_accel_threshold` (0.95) on. Press for clearly longer than
+  0.1 s (`hard_enter_cycles`), and not in the first second of automated driving,
+  which ignores takeovers (`startup_grace_cycles`).
+- The button starts the return to automated driving if the driver is driving.
+  During automated driving it hands over to the driver. The request is rejected
+  while the wheel or the target is too far from the centre, see
+  [`transitions.re_engage`](#transitionsre_engage).
+
+Example:
+[`examples/profiles/mock_takeover_example.json`](../../examples/profiles/mock_takeover_example.json).
+
 ### `fault_injection.steering`
 
 Triggers a steering fault, a warning, or both at a given position on the road.
@@ -554,6 +588,7 @@ For developers. How to add a field: [`docs/extending.md`](../../docs/extending.m
 | `algorithm_configs.py` | Controller, takeover detection and steering feel |
 | `orchestration_configs.py` | Orchestrator, transitions and manual writes |
 | `mock_sim_config.py`, `carmaker_adapter_config.py` | Simulator parameters |
+| `mock_wheel_config.py` | Driver input of the mock wheel |
 | `fault_injection_config.py` | Fault injection, its modes and the seat relay |
 | `audio_cues_config.py` | Audio cues |
 | `safety_configs.py` | Watchdog |

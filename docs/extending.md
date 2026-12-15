@@ -41,14 +41,13 @@ This is the one checklist for every new setting. The other sections refer to it.
 | 2 | Give the default the right type. The JSON loader checks a value against the type of the default. | See the first table below |
 | 3 | Pass the value to its consumer, see the second table below. | **Silent:** the field loads and dumps, but has no effect |
 | 4 | If the field counts cycles (`*_cycles`) or is a limit per cycle, add it to `RunProfile.scaled_for_loop_hz()` in `config/run_profile/run_profile.py` and to `tests/config/test_loop_frequency_scaling.py`. Profile values refer to 100 Hz. | **Silent:** wrong duration when `SystemConfig.LOOP_HZ` is not 100 |
-| 5 | Only for a new field on `RunProfile` itself: add an entry to `_LAYOUT` in `config/run_profile/profile_io.py`, and add the name to the set in `test_grouped_layout_covers_all_run_profile_fields` (`tests/config/test_run_profile_io.py`). | Without the `_LAYOUT` entry the setting cannot be loaded from JSON and is missing in the dump. The test does **not** detect this, because it compares field names and never reads `_LAYOUT` |
+| 5 | Only for a new field on `RunProfile` itself or on `FaultInjectionConfig`: add an entry to `_LAYOUT` in `config/run_profile/profile_io.py`. | The setting cannot be loaded from JSON and is missing in the dump. `test_grouped_layout_covers_all_run_profile_fields` fails |
 | 6 | Only for a new dataclass or enum: export it in `config/run_profile/__init__.py` (import and `__all__`). | `ImportError` in modules that import from `config.run_profile` |
 | 7 | Check ranges and combinations in `application/profile_validation.py`. | Unsafe values are accepted |
-| 8 | Document the field in [`config/run_profile/README.md`](../config/run_profile/README.md); algorithm parameters also in [`algorithms.md`](algorithms.md). | Nobody finds the setting |
-| 9 | Add tests: load a value that differs from the default, build the session with `build(profile)`, and check that the component received the value. | Steps 3 and 5 stay unchecked |
-| 10 | Run `python main.py --dump-default-profile` and find the new field in the output. | Same |
+| 8 | Document the field in [`config/run_profile/README.md`](../config/run_profile/README.md); a new file also in its table "Source files", algorithm parameters also in [`algorithms.md`](algorithms.md). | Nobody finds the setting |
+| 9 | Add tests: load a value that differs from the default, build the session with `build(profile)`, and check that the component received the value. | Step 3 stays unchecked |
 
-New enum members and new fields inside an existing dataclass need no change in `profile_io.py`. The loader derives both automatically.
+New enum members and new fields inside any other existing dataclass need no change in `profile_io.py`. The loader derives both automatically.
 
 **Step 2: what the loader accepts**
 
@@ -68,6 +67,7 @@ New enum members and new fields inside an existing dataclass need no change in `
 | `MockSimConfig`, `CarMakerAdapterConfig` | Field by field in `build_simulator()`. Add the argument there |
 | `BlendingConfig`, `ManualWriteConfig`, `OrchestratorConfig` | Field by field in `SteeringOrchestrator.__init__()`. Add the argument there |
 | `cluster_host`, `cluster_port` | Field by field in `_build_display()` |
+| `MockWheelConfig` | `MockWheel` passes the whole object to `MockPedals` and `MockButtons`. Read the new field there |
 
 `build()` gives the components a copy of the profile with scaled cycle counts (`runtime_profile`). `SessionComponents.profile` keeps the 100 Hz values, so do not read cycle counts from it.
 
@@ -172,7 +172,7 @@ class AutoControlStrategy(Enum):
         return PAngleController(cfg=profile.p_angle)
 ```
 
-**8. Tests.** Add `"p_angle"` to the set in `test_grouped_layout_covers_all_run_profile_fields`. Create `tests/domain/test_p_angle_controller.py`:
+**8. Tests.** Create `tests/domain/test_p_angle_controller.py`:
 
 ```python
 from config.run_profile import PAngleConfig
