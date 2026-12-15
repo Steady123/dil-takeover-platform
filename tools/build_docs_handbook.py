@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Render the documentation set into one self-contained HTML file.
 
-This bundles the project documentation (the root README, the example index, and
-every Markdown file under ``docs/``) into a single ``docs/handbook.html`` that
-opens directly in any browser. It is a convenience renderer for reviewers who
-want one readable file after a checkout; the committed Markdown remains the
-source of truth.
+This bundles ``docs/handbook.md`` and the reference documents listed in
+``_ORDER`` into a single ``docs/handbook.html`` that opens directly in any
+browser. The root README, the index ``docs/README.md``, and the README files next
+to the code are not included. Links between the documents are copied unchanged and
+point to the Markdown files. The committed Markdown remains the source of truth.
 
 The converter uses the Python standard library only. It supports the Markdown
 subset used by this repository: ATX headings, fenced code blocks, GitHub-style
@@ -37,6 +37,7 @@ _ORDER = [
     "orchestration_flow.md",
     "context_ownership.md",
     "safety.md",
+    "carmaker_testrun_selection.md",
     "kpis.md",
     "telemetry_columns.md",
     "extending.md",
