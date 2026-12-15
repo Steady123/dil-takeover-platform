@@ -43,6 +43,7 @@ class DataLogger:
     _R_PEDAL = 2
     _R_TORQUE = 1
     _R_CMD = 3
+    _R_DEBUG = 4  # dbg_* mixes torques with factors between 0 and 1
 
     # Prefix groups whose columns are sorted alphabetically on save. The
     # core "preamble" (timing, sim, wheel, ...) keeps its declaration
@@ -337,13 +338,13 @@ class DataLogger:
         }
 
     def _row_strategy_debug(self, strategy_debug: Mapping[str, object]) -> dict:
-        """Strategy-debug columns (``dbg_*``) with float rounding to ``_R_TORQUE``."""
+        """Strategy-debug columns (``dbg_*``) with float rounding to ``_R_DEBUG``."""
         row: dict = {}
         for key, val in strategy_debug.items():
             if isinstance(val, bool):
                 row[f"dbg_{key}"] = int(val)
             elif isinstance(val, int | float):
-                row[f"dbg_{key}"] = round(float(val), self._R_TORQUE)
+                row[f"dbg_{key}"] = round(float(val), self._R_DEBUG)
             else:
                 row[f"dbg_{key}"] = val
         return row
