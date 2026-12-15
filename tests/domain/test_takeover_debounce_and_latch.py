@@ -212,6 +212,18 @@ class TestAbsAngleHysteresis:
         assert automated_context.flags.takeover_detected is False
         assert automated_context.flags.takeover_reason == "NONE"
 
+    def test_zero_release_threshold_disables_hysteresis(self, automated_context):
+        """``abs_angle_release_deg=0.0``: released as soon as the error is below the trigger."""
+        detector = _make_detector(max_angle_error_abs_deg=20.0, abs_angle_release_deg=0.0)
+        automated_context.wheel.angle = 25.0
+        detector.evaluate(automated_context)
+        assert automated_context.flags.takeover_reason == "ABS_ANGLE"
+
+        automated_context.flags.reset()
+        automated_context.wheel.angle = 19.0
+        detector.evaluate(automated_context)
+        assert automated_context.flags.takeover_detected is False
+
     def test_hysteresis_release_clamped_to_trigger_threshold(self, automated_context):
         """abs_angle_release_deg > max_angle_error_abs_deg wird auf Trigger geclamped."""
         # Release > Trigger waere undefiniert; der Detektor klemmt es.

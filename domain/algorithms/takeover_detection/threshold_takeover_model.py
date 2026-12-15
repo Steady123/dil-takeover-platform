@@ -1,6 +1,6 @@
 """Threshold-based takeover detector with debounce, telemetry and torque channel."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from config.run_profile.algorithm_configs import ThresholdDetectorConfig
 from core.context import ControlLoopContext
@@ -35,7 +35,8 @@ class ThresholdTakeoverModel(BaseTakeoverDetector):
 
     def __post_init__(self) -> None:
         """Build the torque estimator and the debounce channels from the configuration."""
-        cfg = self.cfg
+        # Copy, so that a later change of the caller's object cannot apply in part.
+        cfg = self.cfg = replace(self.cfg)
         self._torque_estimator = TorqueEstimator(cfg)
         self._hard_debounce = DebounceChannel(cfg.hard_enter_cycles, cfg.hard_exit_cycles)
         self._soft_debounce = DebounceChannel(cfg.soft_enter_cycles, cfg.soft_exit_cycles)

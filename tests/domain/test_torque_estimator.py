@@ -70,7 +70,7 @@ class TestTorqueEstimatorBasics:
 
     def test_reset_clears_filter_state(self):
         """reset_state() setzt den internen Filter auf 0 zurueck."""
-        est = _make_estimator(estimator_tau=0.5)  # langer Filter -> langsame Konvergenz
+        est = _make_estimator(estimator_tau=0.5)  # slow filter
         ctx = _make_ctx(angle=50.0, target_angle=0.0)
 
         # Filter aufwaermen
