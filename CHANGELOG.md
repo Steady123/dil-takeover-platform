@@ -9,6 +9,56 @@ merged pull requests.
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-15
+
+Correct evaluation of recorded runs, a more robust start and revised
+documentation. Profiles for 1.0.0 load without changes.
+
+If you evaluate recordings made with 1.0.0, run `compute_kpis` on them again.
+Several values in `kpis.json` were wrong, see "Fixed".
+
+### Added
+
+- `CONTRIBUTING.md` and a pull-request template.
+- Tests that load every example profile and check the links of the documentation.
+- Key `takeover.unfinished` in `kpis.json`: takeovers after which the driver did
+  not hand back before the recording ended.
+
+### Changed
+
+- The complete documentation is revised for new users: first run, glossary,
+  reference of all profile fields, safety notes for the real wheel, known
+  limitations, `events.csv` and a worked example for extensions.
+- `takeover.mean_duration_s` and `takeover.max_duration_s` in `kpis.json` give the
+  time until the driver hands back. They gave the length of the detector pulse,
+  about 0.01 s.
+- `events_schema_version` and `kpi_schema_version` are 2.
+- `main.py` returns exit code 1 if the wheel, the seat relay, the audio output or
+  the simulator cannot start.
+- A backend value without an implementation stops the start with an error. It
+  fell back to a mock without a message.
+- `examples/profiles/default_mock_profile.json` serves the instrument cluster on
+  this PC only (`127.0.0.1`).
+
+### Fixed
+
+- The emergency stop works if another button is pressed in the same control cycle.
+- A torque command that is not a number gives zero force. It gave almost full force
+  for one control cycle.
+- `telemetry.csv` and `events.csv` use the same clock. In the first run directory
+  after a program start, event times were offset by the rest of the start-up, about
+  0.4 s in test runs. `compute_kpis` and `plot_fault_response` also correct this
+  for existing recordings.
+- `baseline_vehicle_speed_m_s` and `min_tlc_s` in `kpis.json` are computed in m/s.
+- The KPIs find the takeover of the fault mode `DRIVER_OVERRIDE`.
+- `setup.bat` can be run again. A second run left `pycarmaker` unusable; running the
+  new version repairs it.
+- Profiles that are saved as UTF-8 with a byte-order mark load.
+- `plot_tabbed` does not write into the run directory, and `plot_fault_response` and
+  `compare_fault_runs` do not fail on Windows when their output is redirected.
+- `discover_hardware` names the correct place for device indices, and
+  `relay_selftest` uses `COM3` by default.
+
 ## [1.0.0] - 2026-12-15
 
 First public release. It contains the platform as described in the master's
@@ -59,5 +109,6 @@ runs. Compared with that version:
 - The warning image in the instrument cluster is available in two languages.
 - Documentation, tools and folder layout are reorganized.
 
-[Unreleased]: https://github.com/Steady123/dil-takeover-platform/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/Steady123/dil-takeover-platform/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/Steady123/dil-takeover-platform/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/Steady123/dil-takeover-platform/releases/tag/v1.0.0
