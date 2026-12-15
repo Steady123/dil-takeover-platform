@@ -10,7 +10,7 @@ from config.system_config import SystemConfig
 # Bump these when the metadata contract, run-directory layout, or CSV columns change.
 RUN_METADATA_SCHEMA_VERSION = 2
 TELEMETRY_SCHEMA_VERSION = 4
-EVENTS_SCHEMA_VERSION = 1
+EVENTS_SCHEMA_VERSION = 2
 
 # KPI definition version — bump when the set of output keys or their
 # computation semantics change so that downstream dashboards can detect

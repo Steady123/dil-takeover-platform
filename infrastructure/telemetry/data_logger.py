@@ -64,6 +64,11 @@ class DataLogger:
         """Number of frames logged so far."""
         return self._frame_count
 
+    @property
+    def start_time(self) -> float:
+        """``time.perf_counter()`` value that corresponds to ``time = 0`` of this run."""
+        return self._start_time
+
     def reset(self) -> None:
         """Clear the RAM buffer and reset all per-run derived state."""
         self.data_buffer = []

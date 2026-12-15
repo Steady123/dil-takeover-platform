@@ -40,6 +40,14 @@ class EventLogger:
     # Public API
     # =================================================================
 
+    def sync_clock(self, start_time: float) -> None:
+        """Use the start time of the telemetry log, so that both files share one clock.
+
+        Args:
+            start_time: ``time.perf_counter()`` value that corresponds to ``time = 0``.
+        """
+        self._start_time = start_time
+
     def reset(self) -> None:
         """Clear the event buffer and reset edge-detection markers."""
         self.events = []
@@ -53,7 +61,7 @@ class EventLogger:
         self._prev_warning_active = False
 
     def log(self, kind: str, details: str = "", frame: int | None = None) -> None:
-        """Record an event with the current wall-clock time and frame index."""
+        """Record an event with the current run time and frame index."""
         self.events.append({
             "time": round(time.perf_counter() - self._start_time, 4),
             "frame": int(frame) if frame is not None else len(self.events),
