@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import csv
+import math
 from pathlib import Path
 
 import pytest
@@ -404,3 +405,33 @@ def test_intervention_kpis_ttlc_and_ttc(tmp_path: Path) -> None:
     assert intervention["max_lateral_deviation_m"] == pytest.approx(0.8)
     assert intervention["max_abs_ax_m_s2"] == pytest.approx(3.0)
     assert intervention["peak_driver_torque_nm"] == pytest.approx(4.0)
+
+
+def test_speed_based_kpis_use_metres_per_second(tmp_path: Path) -> None:
+    """sim_vehicle_speed is logged in km/h; TLC and the baseline speed are m/s based."""
+    heading_rad = 0.1
+    fields = [*_EXTENDED_FIELDS, "sim_vehicle_speed", "sim_heading_error_rad"]
+    common = {
+        "state": "AUTOMATED_DRIVING", "sim_effective_target_angle": 10.0,
+        "real_wheel_angle": 0.0, "takeover_flag": 0,
+        "sim_vehicle_speed": 72.0, "sim_heading_error_rad": heading_rad,
+    }
+    telemetry_rows = [
+        {**common, "time": 0.5, "sim_lateral_deviation_m": 0.0},
+        {**common, "time": 1.0, "sim_lateral_deviation_m": 1.0},
+        {**common, "time": 1.5, "sim_lateral_deviation_m": 1.0},
+    ]
+    event_rows = [
+        {"time": 1.0, "frame": 1, "kind": "fault_injection_start",
+         "details": "mode=ANGLE_OFFSET;trigger_distance_m=500.0;target_delta_deg=15.0"},
+    ]
+    run_dir = tmp_path / "run_speed"
+    run_dir.mkdir()
+    _write_csv(run_dir / "telemetry.csv", fields, telemetry_rows)
+    _write_csv(run_dir / "events.csv", _EVENT_FIELDS, event_rows)
+
+    fr = compute_kpis.compute(run_dir)["fault_response"]
+
+    # 72 km/h = 20 m/s; TLC = 1 m / (20 m/s * sin(0.1 rad))
+    assert fr["baseline_vehicle_speed_m_s"] == pytest.approx(20.0)
+    assert fr["min_tlc_s"] == pytest.approx(1.0 / (20.0 * math.sin(heading_rad)), abs=1e-3)

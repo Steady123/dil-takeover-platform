@@ -200,6 +200,10 @@ _DRIVER_INPUT_BRAKE_THRESHOLD = 0.05
 _RECOVERY_ANGLE_ERROR_DEG = 2.0
 # TLC values above this threshold are considered unrealistic and capped.
 _MAX_TLC_S = 30.0
+# No TLC below this speed in m/s; the estimate diverges near standstill.
+_MIN_TLC_SPEED_M_S = 0.5
+# Telemetry logs sim_vehicle_speed in km/h; the KPIs below use m/s.
+_KMH_PER_M_S = 3.6
 
 
 def _fault_response_kpis(
@@ -268,7 +272,7 @@ def _fault_response_kpis(
                 baseline_wheel_vels.append(abs(wv))
             sp = _to_float(row.get("sim_vehicle_speed"))
             if sp is not None:
-                baseline_speeds.append(sp)
+                baseline_speeds.append(sp / _KMH_PER_M_S)
 
     _baseline_lat_dev_mean_raw = (
         sum(baseline_lat_devs) / len(baseline_lat_devs)
@@ -404,10 +408,11 @@ def _fault_response_kpis(
             peak_heading_error_rad = max(peak_heading_error_rad, abs(heading_err))
             # TLC = |lateral_deviation| / (speed × |sin(heading_error)|)
             if lat_dev is not None:
-                speed = _to_float(row.get("sim_vehicle_speed"))
+                speed_kmh = _to_float(row.get("sim_vehicle_speed"))
+                speed_m_s = speed_kmh / _KMH_PER_M_S if speed_kmh is not None else 0.0
                 sin_he = abs(math.sin(heading_err))
-                if speed is not None and speed > 0.5 and sin_he > 1e-6:
-                    tlc = abs(lat_dev) / (speed * sin_he)
+                if speed_m_s > _MIN_TLC_SPEED_M_S and sin_he > 1e-6:
+                    tlc = abs(lat_dev) / (speed_m_s * sin_he)
                     min_tlc_s = min(min_tlc_s, min(tlc, _MAX_TLC_S))
 
         # First driver input detection (Option A)

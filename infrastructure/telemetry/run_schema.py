@@ -15,7 +15,7 @@ EVENTS_SCHEMA_VERSION = 2
 # KPI definition version — bump when the set of output keys or their
 # computation semantics change so that downstream dashboards can detect
 # incompatible kpis.json files.
-KPI_SCHEMA_VERSION = 1
+KPI_SCHEMA_VERSION = 2
 
 RUN_METADATA_FILE = "run_metadata.json"
 PROFILE_FILE = "profile.json"
