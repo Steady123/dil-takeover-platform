@@ -7,6 +7,7 @@ from pathlib import Path
 
 from core.context import ControlLoopContext
 from core.enums import ButtonAction, ReEngageRejection, SystemState
+from infrastructure.telemetry.file_replace import open_for_replace
 
 
 class EventLogger:
@@ -150,7 +151,7 @@ class EventLogger:
         """Write the event buffer to ``filepath`` (always, even if empty)."""
         path = Path(filepath)
         path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("w", newline="", encoding="utf-8") as fh:
+        with open_for_replace(path) as fh:
             writer = csv.DictWriter(fh, fieldnames=self._FIELDS,
                                     extrasaction="ignore")
             writer.writeheader()

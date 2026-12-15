@@ -12,6 +12,7 @@ from core.context import ControlLoopContext
 from core.enums import SystemState
 from core.results import ControlCommand
 from infrastructure.telemetry.columns import TelemetryColumns as COL
+from infrastructure.telemetry.file_replace import open_for_replace
 from infrastructure.timing import LoopTimer
 
 # Value types accepted in the ``extra_metrics`` mapping. Watchdog
@@ -94,7 +95,8 @@ class DataLogger:
         """Write the RAM buffer to disk.
 
         Raises:
-            OSError: If the file cannot be written completely. The buffer is unchanged.
+            OSError: If the file cannot be written completely. The buffer and an
+                existing file are unchanged.
         """
         if not self.data_buffer:
             logger.info("No data to save.")
@@ -102,7 +104,7 @@ class DataLogger:
 
         fieldnames = self._collect_fieldnames(self.data_buffer)
 
-        with open(filepath, 'w', newline='', encoding='utf-8') as output_file:
+        with open_for_replace(filepath) as output_file:
             writer = csv.DictWriter(output_file, fieldnames=fieldnames,
                                     extrasaction='ignore')
             writer.writeheader()

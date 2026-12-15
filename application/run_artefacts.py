@@ -65,7 +65,7 @@ class RunArtefactWriter:
                 event_logger.save_to_csv(events_path)
 
             # Lock artefacts read-only to protect experiment records. Only after both
-            # files are complete: a retry has to be able to overwrite the first attempt.
+            # files are complete: a retry has to be able to replace the first attempt.
             for artefact in (self._final_path, events_path):
                 self._make_read_only(Path(artefact))
             return True

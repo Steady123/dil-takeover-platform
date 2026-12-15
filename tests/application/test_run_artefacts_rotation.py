@@ -228,7 +228,7 @@ def test_full_disk_keeps_the_run_and_the_next_rotation_saves_it(
     caplog: pytest.LogCaptureFixture,
     failing_column: str,
 ) -> None:
-    """A partly written file must neither drop buffered rows nor block the next attempt."""
+    """A failed write must neither drop buffered rows nor block the next attempt."""
     writer = RunArtefactWriter(_carmaker_profile())
     dl = DataLogger()
     el = EventLogger()
@@ -244,7 +244,7 @@ def test_full_disk_keeps_the_run_and_the_next_rotation_saves_it(
     run_dir = writer.run_dir
     assert run_dir is not None
     assert (dl.frame_count, len(dl.data_buffer), len(el.events)) == (3, 3, 2)
-    assert not _is_read_only(run_dir / "telemetry.csv")
+    assert not list(run_dir.glob("*.tmp"))
     assert str(run_dir) in caplog.text
     assert "3 frames and 2 events" in caplog.text
 
@@ -261,6 +261,42 @@ def test_full_disk_keeps_the_run_and_the_next_rotation_saves_it(
     assert _is_read_only(run_dir / "events.csv")
     assert list(_isolate_runs_root.iterdir()) == [run_dir]
     assert (dl.frame_count, el.events) == (0, [])
+
+
+def test_failed_retry_keeps_the_complete_file_of_the_first_attempt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Telemetry saved, events failed: the retry must not damage the saved telemetry."""
+    writer = RunArtefactWriter(_carmaker_profile())
+    dl = DataLogger()
+    el = EventLogger()
+    for _ in range(3):
+        _log_one_frame(dl)
+    el.log("manual", "a")
+
+    with monkeypatch.context() as full_disk:
+        _fill_disk_for(full_disk, "kind")
+        assert writer.rotate(dl, el) is None
+    telemetry_path = writer.final_path
+    assert telemetry_path is not None
+    assert not _is_read_only(telemetry_path)
+    first_attempt = telemetry_path.read_bytes()
+    assert len(_read_rows(telemetry_path)) == 3
+
+    _log_one_frame(dl)
+    with monkeypatch.context() as full_disk:
+        _fill_disk_for(full_disk, "state")
+        assert writer.rotate(dl, el) is None
+    assert telemetry_path.read_bytes() == first_attempt
+    assert not _is_read_only(telemetry_path)
+    assert not list(telemetry_path.parent.glob("*.tmp"))
+
+    _log_one_frame(dl)
+    assert writer.rotate(dl, el) == telemetry_path.parent
+    assert [row["frame"] for row in _read_rows(telemetry_path)] == ["0", "1", "2", "3", "4"]
+    assert _is_read_only(telemetry_path)
+    assert _is_read_only(telemetry_path.parent / "events.csv")
+    assert not list(telemetry_path.parent.glob("*.tmp"))
 
 
 def test_full_disk_at_shutdown_does_not_stop_the_teardown(monkeypatch: pytest.MonkeyPatch) -> None:
