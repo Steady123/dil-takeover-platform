@@ -52,8 +52,10 @@ def build(
     profile_name: str = "DEFAULT",
 ) -> SessionComponents:
     """Assemble a complete session from the given profile."""
-    runtime_profile = profile.scaled_for_loop_hz(SystemConfig.LOOP_HZ)
+    # validate_profile() expects the profile as written and scales it itself. Passing
+    # runtime_profile would scale the cycle counts twice.
     validate_profile(profile)
+    runtime_profile = profile.scaled_for_loop_hz(SystemConfig.LOOP_HZ)
     HardwareConfig.configure_setup(runtime_profile.hardware.value)
 
     wheel = build_wheel(runtime_profile)

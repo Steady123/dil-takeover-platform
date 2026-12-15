@@ -40,7 +40,7 @@ This is the one checklist for every new setting. The other sections refer to it.
 | 1 | Add the field with a default to its dataclass in `config/run_profile/`. Choose a default that keeps the present behavior, because stored profiles do not contain the new field. | Existing profiles change their behavior |
 | 2 | Give the default the right type. The JSON loader checks a value against the type of the default. | See the first table below |
 | 3 | Pass the value to its consumer, see the second table below. | **Silent:** the field loads and dumps, but has no effect |
-| 4 | If the field counts cycles (`*_cycles`) or is a limit per cycle, add it to `RunProfile.scaled_for_loop_hz()` in `config/run_profile/run_profile.py` and to `tests/config/test_loop_frequency_scaling.py`. Profile values refer to 100 Hz. | **Silent:** wrong duration when `SystemConfig.LOOP_HZ` is not 100 |
+| 4 | If the field counts control cycles, make it an integer and end its name in `_cycles`. Its value refers to 100 Hz and is scaled automatically. Only a limit per cycle, such as `max_loop_dt_s`, has to be added to `RunProfile.scaled_for_loop_hz()` in `config/run_profile/run_profile.py` and to `tests/config/test_loop_frequency_scaling.py`. | **Silent:** wrong duration or limit when `SystemConfig.LOOP_HZ` is not 100 |
 | 5 | Only for a new field on `RunProfile` itself: add an entry to `_LAYOUT` in `config/run_profile/profile_io.py`, and add the name to the set in `test_grouped_layout_covers_all_run_profile_fields` (`tests/config/test_run_profile_io.py`). | Without the `_LAYOUT` entry the setting cannot be loaded from JSON and is missing in the dump. The test does **not** detect this, because it compares field names and never reads `_LAYOUT` |
 | 6 | Only for a new dataclass or enum: export it in `config/run_profile/__init__.py` (import and `__all__`). | `ImportError` in modules that import from `config.run_profile` |
 | 7 | Check ranges and combinations in `application/profile_validation.py`. | Unsafe values are accepted |
@@ -392,7 +392,7 @@ Use `update()` on the dictionaries, because several components write to them. A 
 
 - [ ] The setting appears in `python main.py --dump-default-profile`, and a test shows that it reaches the component
 - [ ] A run on the mocks with the new option works, and `telemetry.csv` shows the expected states
-- [ ] Cycle counts are scaled, and units are stated
+- [ ] Names of cycle counts end in `_cycles`, and units are stated
 - [ ] `application/profile_validation.py` rejects unsafe values or warns about them
 - [ ] Tests exist in the folder of the changed layer ([`test_organization.md`](test_organization.md))
 - [ ] The documents that describe the changed behavior are updated

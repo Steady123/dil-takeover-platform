@@ -9,7 +9,6 @@ class SystemConfig:
     # --- Timing ---
     REFERENCE_LOOP_HZ = 100
     LOOP_HZ = 100
-    LOOP_DT = 1.0 / LOOP_HZ
 
     # --- dt plausibility window ---
     # Measured dt outside [nominal*MIN, nominal*MAX] is replaced by
@@ -35,12 +34,17 @@ class SystemConfig:
         cls,
         reference_cycles: int,
         loop_hz: int | float | None = None,
+        *,
+        name: str = "reference_cycles",
     ) -> int:
-        """Scale a 100 Hz reference count without shortening its duration."""
+        """Scale a 100 Hz reference count without shortening its duration.
+
+        ``name`` is the name of the value in error messages.
+        """
         if isinstance(reference_cycles, bool) or not isinstance(reference_cycles, int):
-            raise TypeError("reference_cycles must be an integer")
+            raise TypeError(f"{name} must be an integer, got {reference_cycles!r}")
         if reference_cycles < 0:
-            raise ValueError("reference_cycles must be non-negative")
+            raise ValueError(f"{name} must be non-negative, got {reference_cycles}")
         rate = cls.resolve_loop_hz(loop_hz)
         return math.ceil(reference_cycles * rate / cls.REFERENCE_LOOP_HZ)
 
