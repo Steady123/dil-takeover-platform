@@ -29,7 +29,7 @@ The tests follow the layers of the source code. Put a new test next to the tests
 | Folder | Covers |
 |---|---|
 | `tests/domain/` | Algorithms, state machine, orchestrator, blenders, fault injection, reset of the shared context |
-| `tests/application/` | Building a session from a profile, control loop, command line, run directories, displays, profile validation |
+| `tests/application/` | Building a session from a profile, control loop, command line, run directories, displays, validation of audio settings |
 | `tests/infrastructure/` | Wheel and pedal input, force feedback, seat relay, audio, watchdog, telemetry, CarMaker adapter |
 | `tests/config/` | Loading and dumping profiles, scaling of cycle counts, study profiles |
 | `tests/cluster_ui/` | Content of `cluster_ui/index.html`, Raspberry Pi setup script |
