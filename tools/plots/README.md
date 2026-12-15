@@ -250,12 +250,68 @@ Start it as a module (`python -m tools.plots.plot_run`). The direct path
 
 ## Add a plotter
 
-1. Create `tools/plots/plot_<name>.py`. Use `plot_driver_dynamics.py` as a model:
-   `main(argv)`, a `TelemetrySchema` with the required columns, and one function
-   per panel.
-2. Load the CSV with `load_telemetry()` from `_loader.py` and take column names
-   from `infrastructure/telemetry/columns.py`. `plot_run.py` and
-   `plot_fault_response.py` are the only exceptions and read the CSV themselves.
-3. Use the helpers for colours and layout from `_common.py`.
+A plotter is one file with a schema, a `build_figure()` and a short `main()`. This
+example is complete. Save it as `tools/plots/plot_wheel_speed.py`:
+
+```python
+"""Wheel speed and vehicle speed over time."""
+import sys
+from pathlib import Path
+
+import matplotlib.pyplot as plt
+
+sys.path.append(str(Path(__file__).resolve().parents[2]))  # for a start by file path
+
+from tools.plots._common import run_plotter
+from tools.plots._loader import COL, ColumnSpec, TelemetrySchema
+
+_SCHEMA = TelemetrySchema(
+    tool_name="plot_wheel_speed",
+    required_columns=(COL.REAL_WHEEL_VELOCITY, COL.SIM_VEHICLE_SPEED),
+    columns=(
+        ColumnSpec("wheel_speed", (COL.REAL_WHEEL_VELOCITY,)),
+        ColumnSpec("vehicle_speed", (COL.SIM_VEHICLE_SPEED,)),
+    ),
+)
+
+
+def build_figure(data: dict) -> plt.Figure:
+    fig, (ax_wheel, ax_vehicle) = plt.subplots(2, 1, sharex=True)
+    ax_wheel.plot(data["times"], data["wheel_speed"])
+    ax_wheel.set_ylabel("wheel speed (deg/s)")
+    ax_vehicle.plot(data["times"], data["vehicle_speed"])
+    ax_vehicle.set_ylabel("vehicle speed (km/h)")
+    ax_vehicle.set_xlabel("time (s)")
+    return fig
+
+
+def main(argv: list[str] | None = None) -> int:
+    return run_plotter(argv, schema=_SCHEMA, build_figure=build_figure,
+                       description="Plot wheel speed and vehicle speed for one run.")
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+```
+
+```bash
+python tools/plots/plot_wheel_speed.py runs/<run-dir>/ --out wheel_speed.png
+```
+
+`run_plotter()` reads the command line, finds the run, loads the columns of the
+schema and saves or shows the figure. `data` holds one list per `ColumnSpec`, plus
+`times` and `states`. Rows in `INIT` and `IDLE` are left out. A missing required
+column stops the plotter with an error; any other missing column is filled with 0.
+
+Then adapt it:
+
+1. Take column names from `infrastructure/telemetry/columns.py` (`COL`). The options
+   of a schema, such as `include_states` for single states, are in `_loader.py`.
+2. Write one function per panel. `_common.py` has helpers for state colours, layout,
+   histograms and empty panels (`empty_axes()`).
+3. For data next to `telemetry.csv`, such as the profile or the events, pass
+   `extra_inputs`. See `main()` in `plot_kpi_dashboard.py`.
 4. Add a test in `tests/tools/` and a section in this file.
 5. To show it in the tabbed window, add it to `_PLOTTERS` in `plot_tabbed.py`.
+
+Some older plotters still contain their own command-line code. Do not copy it.

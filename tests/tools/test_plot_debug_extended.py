@@ -16,6 +16,7 @@ from tests.tools._plot_debug_shared import (
     plot_tabbed,
     pytest,
 )
+from tools.plots._loader import load_telemetry
 
 
 @pytest.mark.parametrize("module,filename", [
@@ -41,7 +42,7 @@ def test_plot_scenario_manual_reads_gear_selector_columns(tmp_path: Path) -> Non
     """Manual-scenario parser keeps selector state and shift debug for plotting."""
     run_dir = _make_run(tmp_path)
 
-    data = plot_scenario_manual._read_csv(str(run_dir / "telemetry.csv"))
+    data = load_telemetry(run_dir / "telemetry.csv", plot_scenario_manual._SCHEMA)
 
     assert data is not None
     assert data["gear_current"] == [1.0]
@@ -87,7 +88,7 @@ def test_plot_scenario_manual_parses_sparse_gear_columns(tmp_path: Path) -> None
         writer.writeheader()
         writer.writerows(rows)
 
-    data = plot_scenario_manual._read_csv(str(run_dir / "telemetry.csv"))
+    data = load_telemetry(run_dir / "telemetry.csv", plot_scenario_manual._SCHEMA)
 
     assert data is not None
     assert data["gear_current"] == [-9.0, -1.0, 0.0, 1.0]

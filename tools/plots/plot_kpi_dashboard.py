@@ -5,7 +5,6 @@ Panels show tracking quality, takeovers, re-engage results, loop health,
 state dwell, the active profile snapshot, intervention quality, the
 tracking-error trend and the run state timeline.
 """
-import argparse
 import math
 import statistics
 import sys
@@ -19,21 +18,20 @@ from matplotlib.ticker import MaxNLocator
 sys.path.append(str(Path(__file__).resolve().parents[2]))
 
 from tools._data_helpers import manual_phase_durations, read_csv_rows  # noqa: E402
-from tools._run_paths import TelemetryNotFoundError, resolve_telemetry_csv  # noqa: E402
 from tools.plots._common import (  # noqa: E402
     INACTIVE_STATES,
     STATE_COLORS,
     apply_standard_figure_layout,
     compute_state_blocks,
+    empty_axes,
     fault_steering_summary_lines,
-    interactive_show,
     load_profile_snapshot,
+    run_plotter,
 )
 from tools.plots._loader import (  # noqa: E402
     COL,
     ColumnSpec,
     TelemetrySchema,
-    load_telemetry,
 )
 
 # Same green/amber/red bands the operator uses to triage runs by their
@@ -44,60 +42,16 @@ _RMS_RED_CAP_DEG = 5.0
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = _parse_args(list(argv) if argv is not None else sys.argv[1:])
-
-    if args.out is not None:
-        plt.switch_backend("Agg")
-
-    try:
-        filepath = resolve_telemetry_csv(args.path)
-    except TelemetryNotFoundError as exc:
-        print(str(exc), file=sys.stderr)
-        return 1
-
-    data = _read_csv(filepath)
-    if data is None:
-        return 1
-    events = read_csv_rows(Path(filepath).parent / "events.csv")
-    profile_snapshot = load_profile_snapshot(filepath)
-
-    if not data["times"]:
-        print(
-            "plot_kpi_dashboard: no active frames in telemetry CSV "
-            "(file is empty or only INIT/IDLE rows remain after filtering); "
-            "nothing to plot.",
-            file=sys.stderr,
-        )
-        return 0
-
-    fig = build_figure(data, events, profile_snapshot)
-
-    if args.out is not None:
-        args.out.parent.mkdir(parents=True, exist_ok=True)
-        fig.savefig(args.out, dpi=120)
-        plt.close(fig)
-        print(f"plot_kpi_dashboard: wrote {args.out}")
-    else:
-        interactive_show(fig)
-    return 0
-
-
-def _parse_args(argv: list[str]) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        description=(
-            "Render the KPI dashboard for one telemetry run. With no PATH "
-            "argument the most recently modified runs/*/telemetry.csv is used."
-        ),
+    return run_plotter(
+        argv,
+        schema=_SCHEMA,
+        build_figure=build_figure,
+        description="Render the KPI dashboard for one telemetry run.",
+        extra_inputs=lambda csv_path: {
+            "events": read_csv_rows(csv_path.parent / "events.csv"),
+            "profile_snapshot": load_profile_snapshot(csv_path),
+        },
     )
-    parser.add_argument(
-        "path", nargs="?", default=None,
-        help="Run directory (containing telemetry.csv) or CSV file path.",
-    )
-    parser.add_argument(
-        "--out", type=Path, default=None,
-        help="Save the figure as PNG instead of opening an interactive window.",
-    )
-    return parser.parse_args(argv)
 
 
 # =================================================================
@@ -152,11 +106,7 @@ def _panel_tracking_gauge(ax, data: dict) -> None:
     ax.set_title("Autonomy Tracking Error (AUTO frames)", fontweight='bold')
     ax.set_facecolor("#fafafa")
     if not errors:
-        ax.text(0.5, 0.5, "no AUTOMATED_DRIVING frames",
-                ha='center', va='center', transform=ax.transAxes,
-                color='#888', fontsize=11, style='italic')
-        ax.set_xticks([])
-        ax.set_yticks([])
+        empty_axes(ax, "no AUTOMATED_DRIVING frames")
         return
 
     rms = math.sqrt(sum(e * e for e in errors) / len(errors))
@@ -223,7 +173,7 @@ def _panel_takeover(ax, events: list[dict]) -> None:
     ax.set_title("Takeover Episodes", fontweight='bold')
     starts = [e for e in events if e.get("kind") == "takeover_start"]
     if not starts:
-        _empty_axes(ax, "no takeover events")
+        empty_axes(ax, "no takeover events")
         return
 
     reason_counts: dict[str, int] = {}
@@ -277,7 +227,7 @@ def _panel_reengage(ax, data: dict, events: list[dict]) -> None:
         prev_state = state
 
     if attempts == 0:
-        _empty_axes(ax, "no re-engage attempts")
+        empty_axes(ax, "no re-engage attempts")
         return
 
     failures = max(0, attempts - successes)
@@ -319,7 +269,7 @@ def _panel_health(ax, data: dict) -> None:
     ax.set_title("Loop Health", fontweight='bold')
     times = data["times"]
     if not times:
-        _empty_axes(ax, "no telemetry rows")
+        empty_axes(ax, "no telemetry rows")
         return
 
     miss_rate = data["loop_miss_rate_pct"]
@@ -357,7 +307,7 @@ def _panel_state_dwell(ax, data: dict) -> None:
     times = data["times"]
     states = data["states"]
     if not times or not states:
-        _empty_axes(ax, "no telemetry rows")
+        empty_axes(ax, "no telemetry rows")
         return
 
     dwell: dict[str, float] = {}
@@ -377,7 +327,7 @@ def _panel_state_dwell(ax, data: dict) -> None:
 
     total = sum(dwell.values())
     if total <= 0:
-        _empty_axes(ax, "no dwell time")
+        empty_axes(ax, "no dwell time")
         return
 
     # Stable order matching STATE_COLORS, skipping the INIT/IDLE
@@ -551,7 +501,7 @@ def _panel_error_trend(ax, data: dict) -> None:
         )
     ]
     if not any(v is not None for v in sq_errors):
-        _empty_axes(ax, "no AUTOMATED_DRIVING frames")
+        empty_axes(ax, "no AUTOMATED_DRIVING frames")
         return
 
     window_s = 2.0
@@ -613,7 +563,7 @@ def _panel_state_timeline(ax, data: dict) -> None:
     ax.set_title("Run State Timeline", fontweight='bold')
     blocks = compute_state_blocks(data["times"], data["states"])
     if not blocks:
-        _empty_axes(ax, "no active frames")
+        empty_axes(ax, "no active frames")
         return
     for state, t_start, t_end in blocks:
         ax.barh(0, t_end - t_start, left=t_start, height=0.6,
@@ -654,11 +604,6 @@ _SCHEMA = TelemetrySchema(
 )
 
 
-def _read_csv(filepath: str) -> dict | None:
-    """Load the telemetry rows used by the dashboard panels."""
-    return load_telemetry(filepath, _SCHEMA)
-
-
 def _percentile(values: list[float], pct: float) -> float:
     if not values:
         return 0.0
@@ -669,13 +614,6 @@ def _percentile(values: list[float], pct: float) -> float:
     if lo == hi:
         return sorted_vals[int(k)]
     return sorted_vals[lo] * (hi - k) + sorted_vals[hi] * (k - lo)
-
-
-def _empty_axes(ax, message: str) -> None:
-    ax.text(0.5, 0.5, message, ha='center', va='center',
-            transform=ax.transAxes, color='#888', fontsize=11, style='italic')
-    ax.set_xticks([])
-    ax.set_yticks([])
 
 
 if __name__ == "__main__":  # pragma: no cover - CLI entry point

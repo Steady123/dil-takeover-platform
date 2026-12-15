@@ -1,16 +1,19 @@
 """Shared matplotlib helpers for ``tools/plots/plot_*.py`` plotters.
 
 The cohesive helper groups now live in focused submodules; this module
-keeps the histogram / numerical-derivative / profile-loader helpers and
-re-exports the submodule symbols so existing
+keeps the command-line runner and the histogram / numerical-derivative /
+profile-loader helpers, and re-exports the submodule symbols so existing
 ``from tools.plots._common import X`` imports keep working unchanged.
 """
 from __future__ import annotations
 
+import argparse
 import json
 import math
-from collections.abc import Iterable
+import sys
+from collections.abc import Callable, Iterable
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 # Re-exported from ``tools._data_helpers`` so callers can import these
 # names from either ``tools.plots._common`` or ``tools._data_helpers``.
@@ -20,6 +23,7 @@ from tools._data_helpers import (  # noqa: F401  (intentional re-export)
     filter_rows_by_state,
     normalize_state_cell,
 )
+from tools._run_paths import TelemetryNotFoundError, resolve_telemetry_csv
 from tools.plots._fault_steering import (  # noqa: F401  (intentional re-export)
     FAULT_ACTIVE_COLOR,
     FAULT_ACTIVE_LABEL,
@@ -54,6 +58,111 @@ from tools.plots._state_colors import (  # noqa: F401  (intentional re-export)
     compute_bool_blocks,
     compute_state_blocks,
 )
+
+if TYPE_CHECKING:
+    from matplotlib.figure import Figure
+
+    from tools.plots._loader import TelemetrySchema
+
+# =================================================================
+# Command-line runner
+# =================================================================
+
+def run_plotter(
+    argv: list[str] | None,
+    *,
+    schema: TelemetrySchema,
+    build_figure: Callable[..., Figure | None],
+    description: str,
+    extra_inputs: Callable[[Path], dict] | None = None,
+) -> int:
+    """Run one plotter from the command line: load a run, draw it, save or show it.
+
+    Args:
+        argv: Command-line arguments without the program name. ``None`` uses ``sys.argv``.
+        schema: Columns and states to load. Its ``tool_name`` starts every message.
+        build_figure: Called with the loaded data. Returns the figure, or ``None`` after
+            printing why there is nothing to plot.
+        description: One sentence for ``--help``.
+        extra_inputs: Called with the path of ``telemetry.csv``. Returns further keyword
+            arguments for ``build_figure``, for example the profile of the run.
+
+    Returns:
+        Exit code: 1 if the telemetry cannot be loaded, otherwise 0, also without a figure.
+    """
+    # pyplot: as in interactive_show(). _loader: it imports this module itself.
+    import matplotlib.pyplot as plt
+
+    from tools.plots._loader import load_telemetry
+
+    args = _parse_plotter_args(argv, description)
+    if args.out is not None:
+        plt.switch_backend("Agg")
+
+    try:
+        csv_path = resolve_telemetry_csv(args.path)
+    except TelemetryNotFoundError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    data = load_telemetry(csv_path, schema)
+    if data is None:
+        return 1
+
+    if not data["times"]:
+        wanted, reason = "active", "only INIT/IDLE rows remain after filtering"
+        if schema.include_states is not None:
+            wanted, reason = " / ".join(sorted(schema.include_states)), "the run never entered this state"
+        print(
+            f"{schema.tool_name}: no {wanted} frames in telemetry CSV "
+            f"(file is empty or {reason}); nothing to plot.",
+            file=sys.stderr,
+        )
+        return 0
+
+    extra = extra_inputs(csv_path) if extra_inputs is not None else {}
+    fig = build_figure(data, **extra)
+    if fig is None:
+        return 0
+
+    if args.out is not None:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(args.out, dpi=120)
+        plt.close(fig)
+        print(f"{schema.tool_name}: wrote {args.out}")
+    else:
+        interactive_show(fig)
+    return 0
+
+
+def _parse_plotter_args(argv: list[str] | None, description: str) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description=(
+            f"{description} With no PATH argument the most recently modified "
+            "runs/*/telemetry.csv is used."
+        ),
+    )
+    parser.add_argument(
+        "path", nargs="?", default=None,
+        help="Run directory (containing telemetry.csv) or CSV file path.",
+    )
+    parser.add_argument(
+        "--out", type=Path, default=None,
+        help="Save the figure as PNG instead of opening an interactive window.",
+    )
+    return parser.parse_args(argv)
+
+
+def empty_axes(ax, message: str) -> None:
+    """Show ``message`` in the middle of a panel that has no data.
+
+    This also removes the ticks of all panels that share an axis with ``ax``.
+    """
+    ax.text(0.5, 0.5, message, ha="center", va="center",
+            transform=ax.transAxes, color="#888", fontsize=11, style="italic")
+    ax.set_xticks([])
+    ax.set_yticks([])
+
 
 # =================================================================
 # Profile snapshot loader
