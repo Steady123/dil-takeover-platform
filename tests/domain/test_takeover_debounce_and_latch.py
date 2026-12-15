@@ -3,7 +3,6 @@ from tests.domain._takeover_shared import (
     ControlLoopContext,
     SystemState,
     TakeoverLevel,
-    ThresholdTakeoverModel,
     _make_detector,
 )
 
@@ -88,9 +87,9 @@ class TestDebounceHard:
         detector.evaluate(automated_context)
         assert automated_context.flags.takeover_detected is False
 
-    def test_default_debounce_latches_after_three_cycles(self, automated_context):
-        """Default ``hard_enter_cycles=3`` latches after 3 sustained cycles."""
-        detector = ThresholdTakeoverModel(startup_grace_cycles=0)
+    def test_debounce_latches_after_three_cycles(self, automated_context):
+        """``hard_enter_cycles=3`` latches after 3 sustained cycles."""
+        detector = _make_detector(hard_enter_cycles=3, hard_exit_cycles=10)
 
         for _ in range(3):
             automated_context.flags.reset()
@@ -100,9 +99,9 @@ class TestDebounceHard:
         assert automated_context.flags.takeover_detected is True
         assert automated_context.flags.takeover_reason == "BRAKE_PEDAL"
 
-    def test_default_debounce_holds_across_short_release(self, automated_context):
-        """Default ``hard_exit_cycles=10`` keeps the latch across a short release."""
-        detector = ThresholdTakeoverModel(startup_grace_cycles=0)
+    def test_debounce_holds_across_short_release(self, automated_context):
+        """``hard_exit_cycles=10`` keeps the latch across a short release."""
+        detector = _make_detector(hard_enter_cycles=3, hard_exit_cycles=10)
 
         # Latch HARD over 3 cycles.
         for _ in range(3):
@@ -213,6 +212,18 @@ class TestAbsAngleHysteresis:
         assert automated_context.flags.takeover_detected is False
         assert automated_context.flags.takeover_reason == "NONE"
 
+    def test_zero_release_threshold_disables_hysteresis(self, automated_context):
+        """``abs_angle_release_deg=0.0``: released as soon as the error is below the trigger."""
+        detector = _make_detector(max_angle_error_abs_deg=20.0, abs_angle_release_deg=0.0)
+        automated_context.wheel.angle = 25.0
+        detector.evaluate(automated_context)
+        assert automated_context.flags.takeover_reason == "ABS_ANGLE"
+
+        automated_context.flags.reset()
+        automated_context.wheel.angle = 19.0
+        detector.evaluate(automated_context)
+        assert automated_context.flags.takeover_detected is False
+
     def test_hysteresis_release_clamped_to_trigger_threshold(self, automated_context):
         """abs_angle_release_deg > max_angle_error_abs_deg wird auf Trigger geclamped."""
         # Release > Trigger waere undefiniert; der Detektor klemmt es.
@@ -247,6 +258,16 @@ class TestAbsAngleHysteresis:
         assert detector._abs_angle_active is False
 
 
+def test_detector_publishes_its_telemetry_columns(automated_context):
+    """The keys are column names in ``telemetry.csv``."""
+    _make_detector().evaluate(automated_context)
+
+    assert list(automated_context.takeover_debug) == [
+        "to_hard_enter", "to_hard_exit", "to_soft_enter", "to_soft_exit",
+        "to_hard_latched", "to_soft_latched", "to_raw_is_hard", "to_raw_is_soft", "to_torque_est",
+    ]
+
+
 # =================================================================
 # Regression: stale latch from RE_ENGAGING must not fire after grace
 # =================================================================
@@ -256,12 +277,9 @@ class TestStaleLatchAfterReEngage:
 
     def test_stale_hard_latch_cleared_on_automated_grace_entry(self):
         """HARD latch from RE_ENGAGING must not survive into AUTOMATED_DRIVING."""
-        detector = ThresholdTakeoverModel(
+        detector = _make_detector(
             startup_grace_cycles=5,
-            hard_enter_cycles=1,
             hard_exit_cycles=100,   # artificially large — latch would never decay
-            soft_enter_cycles=1,
-            soft_exit_cycles=1,
         )
 
         # Arm the HARD latch while in RE_ENGAGING.
@@ -294,11 +312,8 @@ class TestStaleLatchAfterReEngage:
 
     def test_stale_soft_latch_cleared_on_automated_grace_entry(self):
         """SOFT_ACCEL latch from RE_ENGAGING must also be cleared on first grace cycle."""
-        detector = ThresholdTakeoverModel(
+        detector = _make_detector(
             startup_grace_cycles=3,
-            hard_enter_cycles=1,
-            hard_exit_cycles=1,
-            soft_enter_cycles=1,
             soft_exit_cycles=100,   # artificially large
         )
 

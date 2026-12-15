@@ -6,7 +6,11 @@ import pytest
 from application.app_builder import SessionComponents
 from application.control_loop import ControlLoop
 from config.run_profile import ManeuverType, RunProfile
-from config.run_profile.algorithm_configs import PIDConfig, ScheduledSteeringFeelConfig
+from config.run_profile.algorithm_configs import (
+    PIDConfig,
+    ScheduledSteeringFeelConfig,
+    ThresholdDetectorConfig,
+)
 from config.system_config import SystemConfig
 from core.context import ControlLoopContext
 from domain.algorithms.steering_control.pid_angle_controller import PidAngleController
@@ -203,13 +207,14 @@ class TestControlLoopDtIntegration:
             vehicle_speed_kmh=80.0,
         )
         orchestrator = SteeringOrchestrator(
-            takeover_strategy=ThresholdTakeoverModel(
+            takeover_strategy=ThresholdTakeoverModel(cfg=ThresholdDetectorConfig(
                 startup_grace_cycles=0,
+                max_vel_error_deg_s=150.0,  # the mock wheel lags behind; no takeover wanted
                 hard_enter_cycles=1,
                 hard_exit_cycles=1,
                 soft_enter_cycles=1,
                 soft_exit_cycles=1,
-            ),
+            )),
             auto_control_strategy=PidAngleController(cfg=PIDConfig()),
             steering_feel_strategy=ScheduledSteeringFeelModel(cfg=ScheduledSteeringFeelConfig()),
         )

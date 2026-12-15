@@ -10,8 +10,8 @@ from core.context import ControlLoopContext
 from core.enums import SystemState, TakeoverLevel
 from domain.algorithms.steering_control.pid_angle_controller import PidAngleController
 from domain.algorithms.steering_feel.scheduled_steering_feel_model import ScheduledSteeringFeelModel
-from domain.algorithms.takeover_detection.threshold_takeover_model import ThresholdTakeoverModel
 from domain.orchestration.steering_orchestrator import SteeringOrchestrator
+from tests.domain._takeover_shared import _make_detector
 
 # =================================================================
 # Helpers
@@ -29,8 +29,7 @@ _SINGLE_CYCLE_DEBOUNCE = {
 def _make_router(steering_feel=None, blend_time_s=0.0, takeover_vibration=None):
     """Create a router with blend_time=0 for deterministic tests."""
     return SteeringOrchestrator(
-        takeover_strategy=ThresholdTakeoverModel(
-            startup_grace_cycles=0,
+        takeover_strategy=_make_detector(
             **_SINGLE_CYCLE_DEBOUNCE,
         ),
         auto_control_strategy=PidAngleController(cfg=PIDConfig()),

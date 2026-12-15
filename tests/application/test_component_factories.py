@@ -14,7 +14,7 @@ from application.component_factories import (
     build_takeover_model,
     build_wheel,
 )
-from config.run_profile import RunProfile
+from config.run_profile import RunProfile, ThresholdDetectorConfig
 from infrastructure.hardware.mock import MockWheel
 from infrastructure.simulator.carmaker.mock import MockCarMakerParametric
 
@@ -24,6 +24,12 @@ def test_mock_backends_are_the_default() -> None:
 
     assert isinstance(build_wheel(profile), MockWheel)
     assert isinstance(build_simulator(profile), MockCarMakerParametric)
+
+
+def test_takeover_model_uses_the_profile_values() -> None:
+    profile = RunProfile(takeover=ThresholdDetectorConfig(max_angle_error_abs_deg=12.5))
+
+    assert build_takeover_model(profile).cfg == profile.takeover
 
 
 @pytest.mark.parametrize(

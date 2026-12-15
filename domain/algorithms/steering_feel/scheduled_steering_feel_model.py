@@ -7,7 +7,6 @@ from config.run_profile.algorithm_configs import ScheduledSteeringFeelConfig
 from core.context import ControlLoopContext
 from core.results import ControlCommand, FFBCommand
 from domain.algorithms.base import BaseControlStrategy
-from domain.primitives.debug_snapshots import SteeringFeelDebug
 
 
 @dataclass
@@ -19,7 +18,6 @@ class ScheduledSteeringFeelModel(BaseControlStrategy):
     _prev_torque_cmd: float = field(init=False, default=0.0, repr=False)
     _standstill_hold_angle: float = field(init=False, default=0.0, repr=False)
     _standstill_hold_valid: bool = field(init=False, default=False, repr=False)
-    last_debug: dict = field(init=False, default_factory=dict, repr=False)
 
     def __post_init__(self) -> None:
         """Validate and normalise parameters after dataclass init."""
@@ -38,7 +36,6 @@ class ScheduledSteeringFeelModel(BaseControlStrategy):
         self._prev_torque_cmd = 0.0
         self._standstill_hold_angle = 0.0
         self._standstill_hold_valid = False
-        self.last_debug = {}
 
     def _clamp(self, x: float, lo: float, hi: float) -> float:
         return max(lo, min(hi, x))
@@ -122,15 +119,22 @@ class ScheduledSteeringFeelModel(BaseControlStrategy):
             )
             torque_after_slew = self._slew_limit(standstill_total_after_clamp, dt)
 
-            self._write_debug(
-                context,
-                centering_torque=standstill_centering,
-                damping_torque=standstill_damping,
-                friction_torque=standstill_friction,
-                total_before_clamp=standstill_total_before_clamp,
-                total_after_clamp=standstill_total_after_clamp,
-                total_after_slew=torque_after_slew,
-            )
+            # Same keys as below; a missing key would leave the telemetry cell empty.
+            context.strategy_debug.update({
+                "speed_factor": 0.0,
+                "kp": 0.0,
+                "kd": 0.0,
+                "angle_soft": 0.0,
+                "centering_torque": standstill_centering,
+                "damping_torque": standstill_damping,
+                "velocity_damping": 0.0,
+                "friction_torque": standstill_friction,
+                "lateral_torque": 0.0,
+                "total_before_clamp": standstill_total_before_clamp,
+                "total_after_clamp": standstill_total_after_clamp,
+                "total_after_slew": torque_after_slew,
+                "fallback_active": False,
+            })
             return ControlCommand(
                 ffb=FFBCommand(constant_force=torque_after_slew),
                 sim_steering_cmd=angle,
@@ -157,35 +161,23 @@ class ScheduledSteeringFeelModel(BaseControlStrategy):
         total_after_clamp = self._clamp(total_before_clamp, -cfg.total_max_force, cfg.total_max_force)
         total_after_slew = self._slew_limit(total_after_clamp, dt)
 
-        self._write_debug(
-            context, speed_factor=sf, kp=kp, kd=kd, angle_soft=angle_soft,
-            centering_torque=centering_torque, damping_torque=damping_torque,
-            velocity_damping=velocity_damping,
-            friction_torque=friction_torque, lateral_torque=lateral_torque,
-            total_before_clamp=total_before_clamp, total_after_clamp=total_after_clamp,
-            total_after_slew=total_after_slew,
-        )
+        context.strategy_debug.update({
+            "speed_factor": sf,
+            "kp": kp,
+            "kd": kd,
+            "angle_soft": angle_soft,
+            "centering_torque": centering_torque,
+            "damping_torque": damping_torque,
+            "velocity_damping": velocity_damping,
+            "friction_torque": friction_torque,
+            "lateral_torque": lateral_torque,
+            "total_before_clamp": total_before_clamp,
+            "total_after_clamp": total_after_clamp,
+            "total_after_slew": total_after_slew,
+            "fallback_active": False,
+        })
 
         return ControlCommand(
             ffb=FFBCommand(constant_force=total_after_slew),
             sim_steering_cmd=angle,
         )
-
-    def _write_debug(self, context: ControlLoopContext, **kwargs) -> None:
-        debug = SteeringFeelDebug(
-            speed_factor=kwargs.get("speed_factor", 0.0),
-            kp=kwargs.get("kp", 0.0),
-            kd=kwargs.get("kd", 0.0),
-            angle_soft=kwargs.get("angle_soft", 0.0),
-            centering_torque=kwargs.get("centering_torque", 0.0),
-            damping_torque=kwargs.get("damping_torque", 0.0),
-            velocity_damping=kwargs.get("velocity_damping", 0.0),
-            friction_torque=kwargs.get("friction_torque", 0.0),
-            lateral_torque=kwargs.get("lateral_torque", 0.0),
-            total_before_clamp=kwargs.get("total_before_clamp", 0.0),
-            total_after_clamp=kwargs.get("total_after_clamp", 0.0),
-            total_after_slew=kwargs.get("total_after_slew", 0.0),
-            fallback_active=False,
-        )
-        self.last_debug = debug.to_dict()
-        context.strategy_debug = self.last_debug

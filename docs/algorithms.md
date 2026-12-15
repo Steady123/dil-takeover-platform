@@ -251,7 +251,3 @@ Channels 1 to 5 are HARD. All of them are active in all target modes.
 | `estimator_tau` | 0.05 s | Time constant of the low-pass filter |
 | `estimator_deadband_deg` | 2.0 deg | Angle error below this counts as 0 |
 | `estimator_deadband_vel_deg_s` | 20.0 deg/s | Velocity error below this counts as 0 |
-
-The `ThresholdTakeoverModel` class has other defaults in its constructor. They only apply
-when you create it directly, for example in a unit test. A session always uses
-`ThresholdDetectorConfig`.

@@ -205,13 +205,7 @@ class TestGracePeriod:
 
     def test_grace_period_blocks_detection(self):
         """Waehrend der Grace Period darf kein Takeover erkannt werden."""
-        detector = ThresholdTakeoverModel(
-            startup_grace_cycles=5,
-            hard_enter_cycles=1,
-            hard_exit_cycles=1,
-            soft_enter_cycles=1,
-            soft_exit_cycles=1,
-        )
+        detector = _make_detector(startup_grace_cycles=5)
         ctx = ControlLoopContext()
         ctx.flags.system_state = SystemState.AUTOMATED_DRIVING
         ctx.sim.status = 1
@@ -229,7 +223,7 @@ class TestGracePeriod:
 
     def test_grace_period_resets_on_state_change(self, automated_context):
         """Grace Period muss nach Verlassen von AUTOMATED zurueckgesetzt werden."""
-        detector = ThresholdTakeoverModel(startup_grace_cycles=3)
+        detector = _make_detector(startup_grace_cycles=3)
 
         # 3 Zyklen in AUTOMATED (Grace Period durchlaufen)
         for _ in range(3):

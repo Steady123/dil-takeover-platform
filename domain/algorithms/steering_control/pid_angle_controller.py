@@ -7,7 +7,6 @@ from config.run_profile.algorithm_configs import PIDConfig
 from core.context import ControlLoopContext
 from core.results import ControlCommand, FFBCommand
 from domain.algorithms.base import BaseControlStrategy
-from domain.primitives.debug_snapshots import PidDebug
 
 
 @dataclass
@@ -164,25 +163,25 @@ class PidAngleController(BaseControlStrategy):
         self._apply_anti_windup(raw_output, clamped_output, i_term, dt)
         clamped_output, rate_limited = self._apply_rate_limit(clamped_output, dt)
 
-        context.strategy_debug = PidDebug(
-            error_angle=error_angle,
-            effective_target_angle=context.sim.effective_target_angle,
-            effective_target_velocity=context.sim.effective_target_velocity,
-            p_term=p_term,
-            i_term=i_term,
-            d_term_raw=d_term_raw,
-            d_term=d_term,
-            d_fade=d_fade,
-            ff_vel_term=ff_vel_term,
-            ff_friction_term=ff_friction_term,
-            raw_output=raw_output,
-            clamped_output=clamped_output,
-            integral_error=self.integral_error,
-            is_saturated=is_saturated,
-            rate_limited=rate_limited,
-            zero_cross_fired=zero_cross_fired,
-            cond_int_active=cond_int_active,
-        ).to_dict()
+        context.strategy_debug.update({
+            "error_angle": error_angle,
+            "effective_target_angle": context.sim.effective_target_angle,
+            "effective_target_velocity": context.sim.effective_target_velocity,
+            "p_term": p_term,
+            "i_term": i_term,
+            "d_term_raw": d_term_raw,
+            "d_term": d_term,
+            "d_fade": d_fade,
+            "ff_vel_term": ff_vel_term,
+            "ff_friction_term": ff_friction_term,
+            "raw_output": raw_output,
+            "clamped_output": clamped_output,
+            "integral_error": self.integral_error,
+            "is_saturated": is_saturated,
+            "rate_limited": rate_limited,
+            "zero_cross_fired": zero_cross_fired,
+            "cond_int_active": cond_int_active,
+        })
 
         self._prev_error = error_angle
         self._prev_output = clamped_output

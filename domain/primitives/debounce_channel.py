@@ -19,16 +19,6 @@ class DebounceChannel:
         self._latched: bool = False
 
     @property
-    def enter_cycles(self) -> int:
-        """Return the configured enter threshold."""
-        return self._enter_cycles
-
-    @property
-    def exit_cycles(self) -> int:
-        """Return the configured exit threshold."""
-        return self._exit_cycles
-
-    @property
     def latched(self) -> bool:
         """Return ``True`` when the debounced output is active."""
         return self._latched

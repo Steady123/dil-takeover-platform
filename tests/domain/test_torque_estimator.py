@@ -6,16 +6,18 @@ import math
 
 import pytest
 
+from config.run_profile.algorithm_configs import ThresholdDetectorConfig
 from core.context import ControlLoopContext
 from domain.algorithms.takeover_detection.torque_estimator import TorqueEstimator
+from tests.domain._takeover_shared import _make_detector
 
 # =================================================================
 # Helper
 # =================================================================
 
 def _make_estimator(**kwargs) -> TorqueEstimator:
-    """Erzeugt einen TorqueEstimator mit angepassten Parametern."""
-    return TorqueEstimator(**kwargs)
+    """Create a TorqueEstimator; *kwargs* override ``ThresholdDetectorConfig`` defaults."""
+    return TorqueEstimator(ThresholdDetectorConfig(**kwargs))
 
 
 def _make_ctx(
@@ -68,7 +70,7 @@ class TestTorqueEstimatorBasics:
 
     def test_reset_clears_filter_state(self):
         """reset_state() setzt den internen Filter auf 0 zurueck."""
-        est = _make_estimator(tau=0.5)  # langer Filter -> langsame Konvergenz
+        est = _make_estimator(estimator_tau=0.5)  # slow filter
         ctx = _make_ctx(angle=50.0, target_angle=0.0)
 
         # Filter aufwaermen
@@ -93,14 +95,14 @@ class TestDeadband:
 
     def test_angle_error_below_deadband_is_suppressed(self):
         """Winkelfehler unter deadband_deg -> Schaetzung = 0."""
-        est = _make_estimator(deadband_deg=5.0)
+        est = _make_estimator(estimator_deadband_deg=5.0)
         ctx = _make_ctx(angle=4.9, target_angle=0.0)
         result = est.estimate(ctx)
         assert result == pytest.approx(0.0)
 
     def test_angle_error_at_deadband_is_not_suppressed(self):
         """Winkelfehler exakt gleich deadband_deg -> nicht unterdrueckt, da nur < gilt."""
-        est = _make_estimator(deadband_deg=5.0)
+        est = _make_estimator(estimator_deadband_deg=5.0)
         ctx = _make_ctx(angle=5.0, target_angle=0.0)
         # |5.0| < 5.0 is False, so the boundary value is NOT suppressed
         result = est.estimate(ctx)
@@ -108,8 +110,8 @@ class TestDeadband:
 
     def test_angle_error_above_deadband_contributes(self):
         """Winkelfehler ueber deadband_deg -> positive Schaetzung."""
-        est = _make_estimator(deadband_deg=2.0, conflict_angle_gain=10.0,
-                               conflict_vel_gain=0.0, accel_gain=0.0, tau=0.0)
+        est = _make_estimator(estimator_deadband_deg=2.0, estimator_angle_gain=10.0,
+                               estimator_vel_gain=0.0, estimator_accel_gain=0.0, estimator_tau=0.0)
         ctx = _make_ctx(angle=5.0, target_angle=0.0, dt=0.01)
         # tau=0 -> alpha=1 -> kein Filter, direkter Durchgriff
         result = est.estimate(ctx)
@@ -117,16 +119,16 @@ class TestDeadband:
 
     def test_vel_error_below_deadband_suppressed(self):
         """Geschwindigkeitsfehler unter deadband_vel_deg_s -> 0."""
-        est = _make_estimator(deadband_vel_deg_s=30.0, conflict_vel_gain=5.0,
-                               conflict_angle_gain=0.0, accel_gain=0.0, tau=0.0)
+        est = _make_estimator(estimator_deadband_vel_deg_s=30.0, estimator_vel_gain=5.0,
+                               estimator_angle_gain=0.0, estimator_accel_gain=0.0, estimator_tau=0.0)
         ctx = _make_ctx(velocity=29.0, target_velocity=0.0, dt=0.01)
         result = est.estimate(ctx)
         assert result == pytest.approx(0.0)
 
     def test_vel_error_above_deadband_contributes(self):
         """Geschwindigkeitsfehler ueber Totzone -> Beitrag zum Schaetzer."""
-        est = _make_estimator(deadband_vel_deg_s=20.0, conflict_vel_gain=1.0,
-                               conflict_angle_gain=0.0, accel_gain=0.0, tau=0.0)
+        est = _make_estimator(estimator_deadband_vel_deg_s=20.0, estimator_vel_gain=1.0,
+                               estimator_angle_gain=0.0, estimator_accel_gain=0.0, estimator_tau=0.0)
         ctx = _make_ctx(velocity=50.0, target_velocity=0.0, dt=0.01)
         result = est.estimate(ctx)
         assert result == pytest.approx(50.0, rel=0.01)
@@ -141,34 +143,34 @@ class TestSignDirection:
 
     def test_positive_angle_conflict_gives_positive_estimate(self):
         """Fahrer dreht Rad weg vom Ziel in positive Richtung -> positiv."""
-        est = _make_estimator(conflict_angle_gain=10.0, conflict_vel_gain=0.0,
-                               accel_gain=0.0, tau=0.0, deadband_deg=0.0)
+        est = _make_estimator(estimator_angle_gain=10.0, estimator_vel_gain=0.0,
+                               estimator_accel_gain=0.0, estimator_tau=0.0, estimator_deadband_deg=0.0)
         ctx = _make_ctx(angle=20.0, target_angle=0.0, dt=0.01)
         result = est.estimate(ctx)
         assert result > 0.0
 
     def test_negative_angle_conflict_gives_negative_estimate(self):
         """Fahrer dreht Rad weg vom Ziel in negative Richtung -> negativ."""
-        est = _make_estimator(conflict_angle_gain=10.0, conflict_vel_gain=0.0,
-                               accel_gain=0.0, tau=0.0, deadband_deg=0.0)
+        est = _make_estimator(estimator_angle_gain=10.0, estimator_vel_gain=0.0,
+                               estimator_accel_gain=0.0, estimator_tau=0.0, estimator_deadband_deg=0.0)
         ctx = _make_ctx(angle=-20.0, target_angle=0.0, dt=0.01)
         result = est.estimate(ctx)
         assert result < 0.0
 
     def test_acceleration_sign_preserved(self):
         """Beschleunigung in positive Richtung (ueber Noise-Floor) -> positiver Beitrag."""
-        est = _make_estimator(conflict_angle_gain=0.0, conflict_vel_gain=0.0,
-                               accel_gain=1.0, accel_noise_floor_deg_s2=0.0,
-                               tau=0.0, deadband_deg=0.0, deadband_vel_deg_s=0.0)
+        est = _make_estimator(estimator_angle_gain=0.0, estimator_vel_gain=0.0,
+                               estimator_accel_gain=1.0, estimator_accel_noise_floor_deg_s2=0.0,
+                               estimator_tau=0.0, estimator_deadband_deg=0.0, estimator_deadband_vel_deg_s=0.0)
         ctx = _make_ctx(acceleration=100.0, dt=0.01)
         result = est.estimate(ctx)
         assert result > 0.0
 
     def test_acceleration_noise_floor_suppresses_small_accel(self):
         """Beschleunigung unter noise_floor -> kein Beitrag."""
-        est = _make_estimator(conflict_angle_gain=0.0, conflict_vel_gain=0.0,
-                               accel_gain=1.0, accel_noise_floor_deg_s2=100.0,
-                               tau=0.0, deadband_deg=0.0, deadband_vel_deg_s=0.0)
+        est = _make_estimator(estimator_angle_gain=0.0, estimator_vel_gain=0.0,
+                               estimator_accel_gain=1.0, estimator_accel_noise_floor_deg_s2=100.0,
+                               estimator_tau=0.0, estimator_deadband_deg=0.0, estimator_deadband_vel_deg_s=0.0)
         ctx = _make_ctx(acceleration=80.0, dt=0.01)
         result = est.estimate(ctx)
         assert result == pytest.approx(0.0)
@@ -183,9 +185,9 @@ class TestLowPassFilter:
 
     def test_filter_starts_at_zero(self):
         """Erstes Ergebnis aus dem Null-Zustand liegt unter dem Raw-Wert."""
-        est = _make_estimator(tau=0.1, conflict_angle_gain=10.0,
-                               conflict_vel_gain=0.0, accel_gain=0.0,
-                               deadband_deg=0.0)
+        est = _make_estimator(estimator_tau=0.1, estimator_angle_gain=10.0,
+                               estimator_vel_gain=0.0, estimator_accel_gain=0.0,
+                               estimator_deadband_deg=0.0)
         # raw = 10 * 20 = 200, aber Filter laesst nur alpha * raw durch
         ctx = _make_ctx(angle=20.0, target_angle=0.0, dt=0.01)
         result = est.estimate(ctx)
@@ -194,9 +196,9 @@ class TestLowPassFilter:
 
     def test_filter_converges_to_steady_state(self):
         """Nach vielen Zyklen konvergiert der Filter zum Raw-Wert."""
-        est = _make_estimator(tau=0.05, conflict_angle_gain=10.0,
-                               conflict_vel_gain=0.0, accel_gain=0.0,
-                               deadband_deg=0.0)
+        est = _make_estimator(estimator_tau=0.05, estimator_angle_gain=10.0,
+                               estimator_vel_gain=0.0, estimator_accel_gain=0.0,
+                               estimator_deadband_deg=0.0)
         ctx = _make_ctx(angle=10.0, target_angle=0.0, dt=0.01)
         expected_raw = 10.0 * 10.0  # 100
 
@@ -207,9 +209,9 @@ class TestLowPassFilter:
 
     def test_tau_zero_gives_direct_passthrough(self):
         """tau=0 (oder sehr klein) -> nahezu direkter Durchgriff."""
-        est = _make_estimator(tau=0.0, conflict_angle_gain=5.0,
-                               conflict_vel_gain=0.0, accel_gain=0.0,
-                               deadband_deg=0.0)
+        est = _make_estimator(estimator_tau=0.0, estimator_angle_gain=5.0,
+                               estimator_vel_gain=0.0, estimator_accel_gain=0.0,
+                               estimator_deadband_deg=0.0)
         ctx = _make_ctx(angle=8.0, target_angle=0.0, dt=0.01)
         result = est.estimate(ctx)
         # alpha = 0.01 / (0.0 + 0.01) = 1.0
@@ -217,12 +219,12 @@ class TestLowPassFilter:
 
     def test_longer_tau_slows_response(self):
         """Groessere tau -> langsamere Reaktion auf Sprung."""
-        est_fast = _make_estimator(tau=0.01, conflict_angle_gain=10.0,
-                                    conflict_vel_gain=0.0, accel_gain=0.0,
-                                    deadband_deg=0.0)
-        est_slow = _make_estimator(tau=0.5, conflict_angle_gain=10.0,
-                                    conflict_vel_gain=0.0, accel_gain=0.0,
-                                    deadband_deg=0.0)
+        est_fast = _make_estimator(estimator_tau=0.01, estimator_angle_gain=10.0,
+                                    estimator_vel_gain=0.0, estimator_accel_gain=0.0,
+                                    estimator_deadband_deg=0.0)
+        est_slow = _make_estimator(estimator_tau=0.5, estimator_angle_gain=10.0,
+                                    estimator_vel_gain=0.0, estimator_accel_gain=0.0,
+                                    estimator_deadband_deg=0.0)
         ctx = _make_ctx(angle=20.0, target_angle=0.0, dt=0.01)
         # Erster Zyklus nach Sprung
         fast_result = est_fast.estimate(ctx)
@@ -237,13 +239,12 @@ class TestLowPassFilter:
 class TestTorqueEstimatorInDetector:
     """Prueft den Torque-Kanal im ThresholdTakeoverModel."""
 
-    def test_torque_channel_disabled_by_default(self):
-        """torque_hard_threshold=0.0 (Standard): Kanal ist deaktiviert."""
+    def test_torque_channel_disabled_by_zero_threshold(self):
+        """torque_hard_threshold=0.0 disables the channel."""
         from core.enums import SystemState
-        from domain.algorithms.takeover_detection.threshold_takeover_model import ThresholdTakeoverModel
 
-        det = ThresholdTakeoverModel(
-            startup_grace_cycles=0,
+        det = _make_detector(
+            torque_hard_threshold=0.0,
             # Raise angle-based thresholds so only the torque channel is exercised
             max_angle_error_abs_deg=100.0,
             max_angle_error_deg=100.0,
@@ -253,10 +254,6 @@ class TestTorqueEstimatorInDetector:
             estimator_accel_gain=0.0,
             estimator_tau=0.0,
             estimator_deadband_deg=0.0,
-            hard_enter_cycles=1,
-            hard_exit_cycles=1,
-            soft_enter_cycles=1,
-            soft_exit_cycles=1,
         )
 
         ctx = ControlLoopContext()
@@ -267,16 +264,14 @@ class TestTorqueEstimatorInDetector:
 
         det.evaluate(ctx)
 
-        # Trotz hoher geschaetzter Torque: Kanal per Default deaktiviert -> kein HARD
+        # The estimate is 400, but the channel is off -> no HARD
         assert ctx.flags.takeover_detected is False
 
     def test_torque_channel_triggers_hard_when_enabled(self):
         """torque_hard_threshold > 0 und |estimate| > threshold -> HARD."""
         from core.enums import SystemState, TakeoverLevel
-        from domain.algorithms.takeover_detection.threshold_takeover_model import ThresholdTakeoverModel
 
-        det = ThresholdTakeoverModel(
-            startup_grace_cycles=0,
+        det = _make_detector(
             torque_hard_threshold=300.0,
             # Raise abs-angle limit so ABS_ANGLE does not fire first
             max_angle_error_abs_deg=100.0,
@@ -287,10 +282,6 @@ class TestTorqueEstimatorInDetector:
             estimator_accel_gain=0.0,
             estimator_tau=0.0,
             estimator_deadband_deg=0.0,
-            hard_enter_cycles=1,
-            hard_exit_cycles=1,
-            soft_enter_cycles=1,
-            soft_exit_cycles=1,
         )
 
         ctx = ControlLoopContext()
@@ -308,20 +299,14 @@ class TestTorqueEstimatorInDetector:
     def test_torque_channel_below_threshold_no_trigger(self):
         """|estimate| unter threshold -> kein HARD durch Torque-Kanal."""
         from core.enums import SystemState
-        from domain.algorithms.takeover_detection.threshold_takeover_model import ThresholdTakeoverModel
 
-        det = ThresholdTakeoverModel(
-            startup_grace_cycles=0,
+        det = _make_detector(
             torque_hard_threshold=1000.0,
             estimator_angle_gain=10.0,
             estimator_vel_gain=0.0,
             estimator_accel_gain=0.0,
             estimator_tau=0.0,
             estimator_deadband_deg=0.0,
-            hard_enter_cycles=1,
-            hard_exit_cycles=1,
-            soft_enter_cycles=1,
-            soft_exit_cycles=1,
         )
 
         ctx = ControlLoopContext()

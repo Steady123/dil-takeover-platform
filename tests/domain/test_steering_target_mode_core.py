@@ -14,7 +14,7 @@ from tests.domain._steering_target_mode_shared import (
     SteeringOrchestrator,
     SteeringTargetMode,
     SystemState,
-    ThresholdTakeoverModel,
+    _make_detector,
     _make_router,
     _step,
     pytest,
@@ -62,15 +62,10 @@ class TestNoFalseTakeoverWithMode:
     def test_no_movement_sim_far_away_no_takeover(self):
         """NO_MOVEMENT + sim at 180° + wheel at 0° -> no HARD takeover."""
         # Use a detector with tight thresholds to catch the old raw-error bug
-        detector = ThresholdTakeoverModel(
-            startup_grace_cycles=0,
+        detector = _make_detector(
             max_angle_error_abs_deg=40.0,   # would fire on raw 180° error
             max_angle_error_deg=20.0,
             max_vel_error_deg_s=200.0,
-            hard_enter_cycles=1,
-            hard_exit_cycles=1,
-            soft_enter_cycles=1,
-            soft_exit_cycles=1,
         )
         router = SteeringOrchestrator(
             takeover_strategy=detector,
@@ -109,15 +104,10 @@ class TestNoFalseTakeoverWithMode:
 
         Raw error = 30°, but effective_target = 60°, effective_error = 0°.
         """
-        detector = ThresholdTakeoverModel(
-            startup_grace_cycles=0,
+        detector = _make_detector(
             max_angle_error_abs_deg=25.0,  # would fire on raw 30° error
             max_angle_error_deg=15.0,
             max_vel_error_deg_s=200.0,
-            hard_enter_cycles=1,
-            hard_exit_cycles=1,
-            soft_enter_cycles=1,
-            soft_exit_cycles=1,
         )
         router = SteeringOrchestrator(
             takeover_strategy=detector,

@@ -14,7 +14,7 @@ from tests.domain._steering_target_mode_shared import (
     SteeringOrchestrator,
     SteeringTargetMode,
     SystemState,
-    ThresholdTakeoverModel,
+    _make_detector,
     _make_router,
     _step,
 )
@@ -94,15 +94,11 @@ class TestReEngageAngleBypassRestrictedMode:
         Triggered during RE_ENGAGING validation (after grace period).
         """
         # Use grace_cycles=0 so the abort check is active immediately.
-        detector = ThresholdTakeoverModel(
-            startup_grace_cycles=0,
+        detector = _make_detector(
             max_angle_error_abs_deg=9999.0,
             max_angle_error_deg=9999.0,
             max_vel_error_deg_s=9999.0,
-            hard_enter_cycles=1,
-            hard_exit_cycles=1,
-            soft_enter_cycles=1,
-            soft_exit_cycles=1,
+            torque_hard_threshold=0.0,
         )
         router = SteeringOrchestrator(
             takeover_strategy=detector,
@@ -174,15 +170,12 @@ class TestNoSpuriousAbortRestrictedModeReEngage:
         validation_cycles: int = 5,
     ) -> tuple[SteeringOrchestrator, ControlLoopContext]:
         """Router with tight angle thresholds to expose spurious ABS_ANGLE."""
-        detector = ThresholdTakeoverModel(
-            startup_grace_cycles=0,
+        detector = _make_detector(
             max_angle_error_abs_deg=15.0,   # tight: exceeded by any wheel/target gap > 15°
             max_angle_error_deg=20.0,
             max_vel_error_deg_s=9999.0,
             hard_enter_cycles=3,
             hard_exit_cycles=10,
-            soft_enter_cycles=1,
-            soft_exit_cycles=1,
         )
         router = SteeringOrchestrator(
             takeover_strategy=detector,

@@ -15,6 +15,7 @@ from tests.domain._re_engage_shared import (
     SteeringOrchestrator,
     SteeringTargetMode,
     SystemState,
+    ThresholdDetectorConfig,
     ThresholdTakeoverModel,
     _run_cycle,
     pytest,
@@ -78,14 +79,14 @@ class TestDisengageAutopilot:
     @staticmethod
     def _make_automated_router():
         """Erzeugt einen Router der bereits in AUTOMATED_DRIVING ist."""
-        detector = ThresholdTakeoverModel(
+        detector = ThresholdTakeoverModel(cfg=ThresholdDetectorConfig(
             startup_grace_cycles=0,
             max_angle_error_abs_deg=90.0,
             hard_enter_cycles=1,
             hard_exit_cycles=1,
             soft_enter_cycles=1,
             soft_exit_cycles=1,
-        )
+        ))
         router = SteeringOrchestrator(
             takeover_strategy=detector,
             auto_control_strategy=PidAngleController(cfg=PIDConfig()),
@@ -203,14 +204,14 @@ class TestReEngageCenterCheck:
     @pytest.fixture
     def center_router(self):
         """Router in MANUAL_DRIVING with center deviation limit of 45 deg."""
-        detector = ThresholdTakeoverModel(
+        detector = ThresholdTakeoverModel(cfg=ThresholdDetectorConfig(
             startup_grace_cycles=0,
             max_angle_error_abs_deg=200.0,
             hard_enter_cycles=1,
             hard_exit_cycles=1,
             soft_enter_cycles=1,
             soft_exit_cycles=1,
-        )
+        ))
         router = SteeringOrchestrator(
             takeover_strategy=detector,
             auto_control_strategy=PidAngleController(cfg=PIDConfig()),

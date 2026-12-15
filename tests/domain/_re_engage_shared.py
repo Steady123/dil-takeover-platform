@@ -2,7 +2,11 @@
 import pytest
 
 from config.run_profile import ReEngageConfig
-from config.run_profile.algorithm_configs import PIDConfig, ScheduledSteeringFeelConfig
+from config.run_profile.algorithm_configs import (
+    PIDConfig,
+    ScheduledSteeringFeelConfig,
+    ThresholdDetectorConfig,
+)
 from config.run_profile.backends import SteeringTargetMode
 from config.run_profile.orchestration_configs import StateDwellConfig
 from core.context import ControlLoopContext
@@ -34,14 +38,14 @@ _TEST_ACTION_MAP = {_BTN_TOGGLE: ButtonAction.TOGGLE_AUTOPILOT}
 @pytest.fixture
 def manual_router():
     """Gibt (router, context) zurueck, mit StateMachine bereits in MANUAL_DRIVING."""
-    detector = ThresholdTakeoverModel(
+    detector = ThresholdTakeoverModel(cfg=ThresholdDetectorConfig(
         startup_grace_cycles=0,
         max_angle_error_abs_deg=90.0,
         hard_enter_cycles=1,
         hard_exit_cycles=1,
         soft_enter_cycles=1,
         soft_exit_cycles=1,
-    )
+    ))
     router = SteeringOrchestrator(
         takeover_strategy=detector,
         auto_control_strategy=PidAngleController(cfg=PIDConfig()),

@@ -12,6 +12,7 @@ from config.run_profile import RunProfile
 from config.run_profile.algorithm_configs import (
     PIDConfig,
     ScheduledSteeringFeelConfig,
+    ThresholdDetectorConfig,
 )
 from config.run_profile.backends import SimulatorBackend, WheelBackend
 from core.context import ControlLoopContext
@@ -61,7 +62,7 @@ def _build_components(status_seq: list[int]) -> SessionComponents:
     wheel = MockWheel(sine_test_mode=False)
     wheel.wake_up_sensors()
     orchestrator = SteeringOrchestrator(
-        takeover_strategy=ThresholdTakeoverModel(startup_grace_cycles=0),
+        takeover_strategy=ThresholdTakeoverModel(cfg=ThresholdDetectorConfig(startup_grace_cycles=0)),
         auto_control_strategy=PidAngleController(cfg=PIDConfig()),
         steering_feel_strategy=ScheduledSteeringFeelModel(
             cfg=ScheduledSteeringFeelConfig()

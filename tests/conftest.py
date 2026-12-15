@@ -1,7 +1,11 @@
 """Shared test fixtures and helper functions for all test modules."""
 import pytest
 
-from config.run_profile.algorithm_configs import PIDConfig, ScheduledSteeringFeelConfig
+from config.run_profile.algorithm_configs import (
+    PIDConfig,
+    ScheduledSteeringFeelConfig,
+    ThresholdDetectorConfig,
+)
 from config.run_profile.safety_configs import WatchdogConfig
 from core.context import ControlLoopContext
 from core.enums import SystemState
@@ -24,7 +28,14 @@ def automated_context() -> ControlLoopContext:
 @pytest.fixture
 def settled_router():
     """Return (router, context) with the StateMachine already settled in AUTOMATED_DRIVING."""
-    detector = ThresholdTakeoverModel(startup_grace_cycles=0)
+    # Short debounce: the tests count 3 cycles until HARD or SOFT_ACCEL latches.
+    detector = ThresholdTakeoverModel(cfg=ThresholdDetectorConfig(
+        startup_grace_cycles=0,
+        hard_enter_cycles=3,
+        hard_exit_cycles=10,
+        soft_enter_cycles=3,
+        soft_exit_cycles=5,
+    ))
     router = SteeringOrchestrator(
         takeover_strategy=detector,
         auto_control_strategy=PidAngleController(cfg=PIDConfig()),

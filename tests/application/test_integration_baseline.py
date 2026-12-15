@@ -1,6 +1,10 @@
 """Integrationstests: Loop-Stabilitaet und Timing."""
 from config.run_profile import ManeuverType
-from config.run_profile.algorithm_configs import PIDConfig, ScheduledSteeringFeelConfig
+from config.run_profile.algorithm_configs import (
+    PIDConfig,
+    ScheduledSteeringFeelConfig,
+    ThresholdDetectorConfig,
+)
 from core.context import ControlLoopContext
 from domain.algorithms.steering_control.pid_angle_controller import PidAngleController
 from domain.algorithms.steering_feel.scheduled_steering_feel_model import ScheduledSteeringFeelModel
@@ -22,7 +26,7 @@ class TestBaselineIntegration:
             maneuver=ManeuverType.SINE, amplitude_deg=45.0, vehicle_speed_kmh=80.0,
         )
         router = SteeringOrchestrator(
-            takeover_strategy=ThresholdTakeoverModel(),
+            takeover_strategy=ThresholdTakeoverModel(cfg=ThresholdDetectorConfig()),
             auto_control_strategy=PidAngleController(cfg=PIDConfig()),
             steering_feel_strategy=ScheduledSteeringFeelModel(cfg=ScheduledSteeringFeelConfig()),
         )
