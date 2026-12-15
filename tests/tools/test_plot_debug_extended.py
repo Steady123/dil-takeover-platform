@@ -37,6 +37,27 @@ def test_new_plotter_writes_png(tmp_path: Path, module, filename: str) -> None:
     assert out.stat().st_size > 0
 
 
+def test_driver_dynamics_manual_panels_show_commanded_force(tmp_path: Path) -> None:
+    """Panels 3 and 6 plot ``ffb_constant_force`` of the manual states only."""
+    csv_path = tmp_path / "telemetry.csv"
+    rows = [
+        _row(0.00, real_wheel_angle=9.0, ffb_constant_force=900.0),
+        _row(0.01, state="MANUAL_DRIVING", real_wheel_angle=1.0, ffb_constant_force=-250.0),
+        _row(0.02, state="DRIVER_OVERRIDE", real_wheel_angle=2.0, ffb_constant_force=400.0),
+    ]
+    with csv_path.open("w", newline="", encoding="utf-8") as fh:
+        writer = csv.DictWriter(fh, fieldnames=_FIELDS)
+        writer.writeheader()
+        writer.writerows(rows)
+
+    fig = plot_driver_dynamics.build_figure(plot_driver_dynamics._read_csv(str(csv_path)))
+    scatter_ax, density_ax = fig.axes[2], fig.axes[5]
+
+    assert scatter_ax.collections[0].get_offsets().tolist() == [[1.0, -250.0], [2.0, 400.0]]
+    assert density_ax.images[0].get_extent() == [1.0, 2.0, -250.0, 400.0]
+    plot_driver_dynamics.plt.close(fig)
+
+
 def test_plot_scenario_manual_reads_gear_selector_columns(tmp_path: Path) -> None:
     """Manual-scenario parser keeps selector state and shift debug for plotting."""
     run_dir = _make_run(tmp_path)

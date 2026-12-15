@@ -3,7 +3,7 @@
 from dataclasses import dataclass, field
 
 from core.context import ControlLoopContext
-from core.enums import SystemState, TakeoverLevel, TakeoverReason
+from core.enums import AUTO_STATES, SystemState, TakeoverLevel, TakeoverReason
 from domain.algorithms.base import BaseTakeoverDetector
 from domain.algorithms.takeover_detection.torque_estimator import TorqueEstimator
 from domain.primitives.debounce_channel import DebounceChannel
@@ -113,10 +113,9 @@ class ThresholdTakeoverModel(BaseTakeoverDetector):
 
     def evaluate(self, context: ControlLoopContext) -> None:
         """Evaluate the takeover signal channels for one cycle."""
-        if context.flags.system_state not in (
-            SystemState.AUTOMATED_DRIVING,
-            SystemState.RE_ENGAGING,
-        ):
+        # Stays 0.0 in every cycle in which the estimator below does not run.
+        context.wheel.torque_estimate = 0.0
+        if context.flags.system_state not in AUTO_STATES:
             context.flags.takeover_detected = False
             context.flags.takeover_level = TakeoverLevel.NONE
             context.flags.takeover_reason = TakeoverReason.NONE.value

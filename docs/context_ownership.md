@@ -34,7 +34,7 @@ dictionary, so anything written to it before the strategy runs is lost.
 
 | Field | Writers, in order |
 |---|---|
-| `wheel.torque_estimate` | `TorqueEstimator`, called by the takeover detector. It keeps its last value while the detector is inactive (manual states, startup grace). |
+| `wheel.torque_estimate` | `TorqueEstimator`, called by the takeover detector. The detector sets it to 0.0 in cycles in which the estimator does not run (manual states, startup grace). |
 | `sim.effective_target_angle`, `sim.effective_target_velocity` | 1. simulator adapter (initial value) -> 2. `SteeringTargetMapper` -> 3. `ReEngageSetpointTrajectory` (preview) -> 4. `SteeringOrchestrator.step()` (restore) -> 5. `ReEngageSetpointTrajectory` (reapply) -> 6. `SteeringFaultInjector` (`ANGLE_OFFSET` only) |
 
 Three similar names are easy to mix up (CarMaker adapter):
