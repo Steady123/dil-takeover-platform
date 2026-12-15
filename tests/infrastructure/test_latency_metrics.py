@@ -133,6 +133,15 @@ def _wait_for_snapshot_seq(
     pytest.fail(f"snapshot seq did not advance beyond {seq}; last snapshot={snapshot}")
 
 
+def _wait_for_fresh_snapshot(worker: CarMakerWorker):
+    """Poll until a read that started after this call is published.
+
+    The next snapshot can come from a pass that had already converted its values when the test changed them.
+    The one after that cannot.
+    """
+    return _wait_for_snapshot_seq(worker, worker.get_snapshot().seq + 1)
+
+
 def _wait_for_selector_value(
     worker: CarMakerWorker,
     selector_ctrl: int,
@@ -235,8 +244,7 @@ class TestCarMakerWorkerLatencyDiagnostics:
             assert snapshot.selector_ctrl == 1
 
             conn.q_selector_ctrl.data = UNREADABLE_SELECTOR_SENTINEL
-            seq_after_sentinel_write = worker.get_snapshot().seq
-            preserved = _wait_for_snapshot_seq(worker, seq_after_sentinel_write)
+            preserved = _wait_for_fresh_snapshot(worker)
             assert preserved.selector_ctrl == 1
 
             conn.q_selector_ctrl.data = 2
@@ -251,7 +259,7 @@ class TestCarMakerWorkerLatencyDiagnostics:
         try:
             conn = worker._conn
             conn.q_speed_limit.data = 22.222
-            snapshot = _wait_for_snapshot_seq(worker, worker.get_snapshot().seq)
+            snapshot = _wait_for_fresh_snapshot(worker)
             assert snapshot.speed_limit_m_s == pytest.approx(22.222)
         finally:
             worker.stop()
