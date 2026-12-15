@@ -12,12 +12,13 @@ port 8765). The page only displays it and sends nothing back.
 |---|---|
 | `index.html` | Standard layout: speed on the left, accelerator/brake on the right |
 | `index_mirrored.html` | Same page with the two gauges swapped ([screenshot](index_mirrored_screenshot.png)) |
+| `css/`, `js/` | Styles and scripts of both layouts, see [Files of the page](#files-of-the-page) |
 | `setup_pi.py` | Starts the display on a Raspberry Pi |
 | `*.png` | Images; the page uses `autopilot_wheel.png`, `ego.png` and `traffic_rear.png` |
 
-The two HTML files are separate copies. Make every change in both.
-`tests/cluster_ui/test_cluster_ui_connection.py` checks that their connection logic
-is identical.
+The two HTML files load the same styles and scripts. They differ only in the title
+and in the class of `<body>`. If you change the markup, make the same change in both;
+`tests/cluster_ui/test_cluster_ui_layouts.py` checks this.
 
 URL parameters of the page:
 
@@ -78,7 +79,8 @@ same network.
 
 ### 2) Raspberry Pi
 
-The Pi needs Python 3, Chromium and a copy of the `cluster_ui/` folder. The
+The Pi needs Python 3, Chromium and a copy of the complete `cluster_ui/` folder,
+including `css/` and `js/`. The
 script installs nothing and does not change the network settings. Run it in a
 terminal on the desktop of the Pi, because it opens a browser window:
 
@@ -103,12 +105,18 @@ be your PC. The script
 | `--http-port` | `8080` | Port of the web server on the Pi |
 | `--layout` | `standard` | `standard` or `mirrored` |
 | `--no-open` | off | Start only the web server and print the URL |
+| `--serve-only` | off | Run only the web server in the foreground, until Ctrl+C |
 
 The script does not set up an automatic start; run it again after a reboot.
 
-To start the display without the script, run `python3 -m http.server 8080` in the
-`cluster_ui/` folder and open
+To open the browser yourself, run
+`python3 cluster_ui/setup_pi.py --serve-only --http-port 8080` and open
 `http://127.0.0.1:8080/index.html?host=192.168.1.10&port=8765` on the Pi.
+
+**After an update of the files,** reload the page. The web server of the script tells
+the browser to check every file for changes. Other web servers, for example
+`python3 -m http.server`, do not, so the browser can keep using old scripts. Restart
+the browser then, or press Ctrl+F5.
 
 ## If the display shows no live data
 
@@ -178,6 +186,33 @@ With `fault_injection.steering.warning_triangle_enabled` set to `true` (default
 Both time settings are also in `fault_injection.steering`. The fault injection
 itself is described in
 [`config/run_profile/README.md`](../config/run_profile/README.md).
+
+## Files of the page
+
+There is no build step. The scripts are plain `<script src>` files and not ES modules,
+because browsers block modules on pages that are opened from disk. Each script adds its
+functions to the global object `Cluster`. The HTML files load them in the order in
+which they depend on each other.
+
+| File | Contents |
+|---|---|
+| `css/base.css` | Page defaults and fonts |
+| `css/dials.css` | Round gauges, speed limit sign, gear, battery |
+| `css/scene.css` | Driving scene and its header |
+| `css/warning.css` | Warning triangle and dimmed scene |
+| `css/layout.css` | Columns, mirrored layout, narrow screens; loaded last |
+| `js/config.js` | `Cluster` object, URL parameters, `DEFAULT_SNAPSHOT`; loaded first |
+| `js/util.js` | Math and drawing helpers |
+| `js/gauge_common.js`, `js/speed_gauge.js`, `js/pedal_gauge.js` | The two gauges |
+| `js/scene.js` | Lanes, own vehicle, vehicles ahead |
+| `js/warning.js` | Warning triangle and its text |
+| `js/indicators.js`, `js/clock.js` | Indicators, clock |
+| `js/render.js` | Applies one snapshot to all parts of the page |
+| `js/connection.js` | Connection and reconnect |
+| `js/main.js` | Start; loaded last |
+
+To show a new payload field, change `js/render.js` or the script of the widget. Add a
+new script or stylesheet to both HTML files at the same position.
 
 ## Payload
 

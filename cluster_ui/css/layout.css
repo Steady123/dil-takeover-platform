@@ -1,0 +1,40 @@
+/* Arrangement of the three panels, the mirrored-layout switch and the narrow
+   single-column fallback. Load this file after the panel stylesheets: the
+   media query overrides their sizes with selectors of equal specificity. */
+
+.cluster {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+  display: grid;
+  grid-template-columns: minmax(280px, 0.92fr) minmax(330px, 1.08fr) minmax(280px, 0.92fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: clamp(12px, 2vw, 34px);
+  padding: clamp(28px, 5vh, 58px) clamp(22px, 4vw, 70px) clamp(18px, 3vh, 34px);
+  background:
+    radial-gradient(ellipse at 50% 44%, rgba(42, 50, 58, 0.34) 0%, rgba(7, 8, 10, 0.94) 45%, #000 86%),
+    linear-gradient(180deg, #050506 0%, #000 100%);
+}
+
+.dial-panel,
+.scene-panel {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* Mirrored layout (index_mirrored.html sets <body class="layout-mirrored">):
+   the pedal dial moves to the left column and the speed dial to the right.
+   `order` also keeps the stacking consistent in the single-column fallback. */
+.layout-mirrored .pedal-panel { order: -1; }
+.layout-mirrored .speed-panel { order: 1; }
+
+@media (max-width: 950px) {
+  .cluster {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto auto auto;
+    overflow-y: auto;
+  }
+  .dial-panel { width: min(82vw, 420px); justify-self: center; }
+  .scene-panel { width: min(92vw, 540px); height: 340px; justify-self: center; }
+}

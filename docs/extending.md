@@ -314,7 +314,7 @@ Steps: adapter class, config dataclass and `RunProfile` field (section 2), `_LAY
 
 1. Add the field with a default to `ClusterSnapshot` in `application/cluster_snapshot.py`.
 2. Fill it in `ClusterSnapshotBuilder.build()`. Without this step the browser always receives the default.
-3. Render it in `cluster_ui/index.html` and `cluster_ui/index_mirrored.html`, and give it a value in `DEFAULT_SNAPSHOT` in both files.
+3. Render it in `cluster_ui/js/render.js` or in the script of the widget that shows it, and give it a value in `DEFAULT_SNAPSHOT` in `cluster_ui/js/config.js`. Both layouts load the same scripts.
 
 Tests: `tests/application/test_cluster_snapshot.py`, `tests/application/test_cluster_display.py`, `tests/application/test_cluster_server.py` and `tests/cluster_ui/`. The payload is described in [`cluster_ui/README.md`](../cluster_ui/README.md).
 
@@ -343,14 +343,14 @@ A new state affects almost every component. First check whether an existing stat
 | `infrastructure/hardware/seat_relay_controller.py` | `INIT`, `IDLE` re-arm the seat pulse, `FAULT` aborts it | A running pulse continues |
 | `infrastructure/telemetry/event_logger.py`, `infrastructure/telemetry/data_logger.py` | Start of `RE_ENGAGING`; rejections in `MANUAL_DRIVING` | Only the general `state_change` event |
 | `application/console_display.py` | Text for `RE_ENGAGING`, `FAULT` | Default text |
-| `application/cluster_snapshot.py`, `cluster_ui/index.html` | Lanes, lead vehicle, gear, pedal gauge, autopilot status, warning triangle | The display shows the state as not automated |
+| `application/cluster_snapshot.py`, `cluster_ui/js/` | Lanes, lead vehicle, gear, pedal gauge, autopilot status, warning triangle | The display shows the state as not automated |
 | `tools/plots/_state_colors.py`, `tools/_data_helpers.py` | Colors; inactive states | Grey fallback color, no legend entry |
 | `tools/analysis/compute_kpis.py`, `tools/plots/plot_run.py` and other plotters | State names as plain strings | Samples are missing in KPIs and plots |
 
 Search for further places before you finish:
 
 ```bash
-git grep -nE "AUTOMATED_DRIVING|MANUAL_DRIVING|DRIVER_OVERRIDE|RE_ENGAGING" -- "*.py" "*.html"
+git grep -nE "AUTOMATED_DRIVING|MANUAL_DRIVING|DRIVER_OVERRIDE|RE_ENGAGING" -- "*.py" "*.js"
 ```
 
 ## 11. Adding a context field or telemetry column

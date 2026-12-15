@@ -1,0 +1,43 @@
+/* Steering-fault warning triangle that covers the dimmed scene canvas while
+   the backend latch warning_triangle_active is set (js/warning.js). */
+
+.scene-panel.warning-dim canvas {
+  opacity: 0.3;
+}
+
+.warning-view {
+  position: absolute;
+  inset: 0;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  z-index: 10;
+  pointer-events: none;
+}
+
+.warning-view.active {
+  display: flex;
+}
+
+.warning-triangle {
+  width: clamp(120px, 22vw, 280px);
+  height: clamp(104px, 19vw, 242px);
+  position: relative;
+}
+
+.warning-triangle svg {
+  width: 100%;
+  height: 100%;
+  filter: drop-shadow(0 0 32px rgba(220, 38, 38, 0.55));
+}
+
+.warning-message {
+  margin-top: 1rem;
+  font-size: clamp(14px, 1.6vw, 22px);
+  font-weight: 600;
+  color: #dc2626;
+  text-shadow: 0 0 12px rgba(220, 38, 38, 0.5);
+  letter-spacing: 0.04em;
+  text-align: center;
+}
