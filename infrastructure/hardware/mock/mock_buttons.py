@@ -1,54 +1,30 @@
-"""MockButtons: simulate button and hat-switch inputs for tests without Fanatec hardware."""
-import time
+"""MockButtons: press steering-wheel buttons without hardware."""
 from dataclasses import dataclass, field
 
+from config.hardware_config import HardwareConfig
+from config.run_profile.mock_wheel_config import MockWheelConfig
 from core.context import ControlLoopContext
 
 
 @dataclass
 class MockButtonConfig:
-    """Configuration for simulated button inputs."""
+    """Buttons that are held during the whole run."""
     held_buttons: list[int] = field(default_factory=list)
-
-    # Pulsing button: toggled every ``toggle_interval_s``.
-    toggle_button: int = -1           # -1 = disabled
-    toggle_interval_s: float = 1.0    # toggle interval
-
-    # Static hat value.
-    hat: tuple[int, int] = (0, 0)
 
 
 class MockButtons:
-    """Simulate button inputs based on a :class:`MockButtonConfig`."""
+    """Write held buttons and the scripted autopilot button into the context."""
 
-    def __init__(self, config: MockButtonConfig | None = None):
-        """Initialise the MockButtons simulator with an optional configuration."""
-        self._cfg = config or MockButtonConfig()
-        self._toggle_state: bool = False
-        self._last_toggle_time: float = time.perf_counter()
+    def __init__(self, config: MockWheelConfig, button_config: MockButtonConfig | None = None):
+        """Store the scripted input and the held buttons."""
+        self._press_time_s = config.autopilot_button_time_s
+        self._held_buttons = button_config.held_buttons if button_config else []
 
-    @property
-    def config(self) -> MockButtonConfig:
-        """Active button-simulator configuration."""
-        return self._cfg
-
-    def update(self, context: ControlLoopContext, current_time: float) -> None:
-        """Write the simulated button states into the context."""
-        cfg = self._cfg
-        pressed: dict[int, bool] = {}
-
-        # Statically held buttons.
-        for btn_idx in cfg.held_buttons:
-            pressed[btn_idx] = True
-
-        # Toggle button (pulsing).
-        if cfg.toggle_button >= 0:
-            if (current_time - self._last_toggle_time) >= cfg.toggle_interval_s:
-                self._toggle_state = not self._toggle_state
-                self._last_toggle_time = current_time
-
-            if self._toggle_state:
-                pressed[cfg.toggle_button] = True
-
+    def update(self, context: ControlLoopContext, elapsed_s: float) -> None:
+        """Write the button states at ``elapsed_s`` seconds after the program start."""
+        pressed = {index: True for index in self._held_buttons}
+        # Never released: the platform reacts only to the moment of pressing,
+        # and a short press could be missed by a late cycle.
+        if 0.0 < self._press_time_s <= elapsed_s:
+            pressed[HardwareConfig.BUTTON_MAP["SET_SPEED"]] = True
         context.buttons.states = pressed
-        context.buttons.hat = cfg.hat

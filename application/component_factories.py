@@ -26,7 +26,7 @@ def build_wheel(profile: RunProfile) -> BaseWheel:
     if profile.wheel == WheelBackend.MOCK:
         from infrastructure.hardware.mock import MockWheel
 
-        return MockWheel(sine_test_mode=False)
+        return MockWheel(driver_input=profile.mock_wheel)
     raise ValueError(f"Unknown wheel backend: {profile.wheel}")
 
 

@@ -6,7 +6,7 @@ import math
 import warnings
 
 from config.hardware_config import HardwareConfig
-from config.run_profile import RunProfile, SteeringFaultInjectionMode
+from config.run_profile import MockWheelConfig, RunProfile, SteeringFaultInjectionMode, WheelBackend
 from config.run_profile.audio_cues_config import AudioCueSignalConfig
 from config.run_profile.backends import SteeringTargetMode
 from config.system_config import SystemConfig
@@ -31,6 +31,7 @@ def validate_profile(profile: RunProfile) -> None:
     _validate_restricted_mode(profile)
     _validate_steering_fault_injection(profile)
     _validate_audio_cues(profile)
+    _validate_mock_wheel(profile)
 
 
 def _validate_hardware_setup(profile: RunProfile) -> None:
@@ -275,6 +276,24 @@ def _validate_audio_signal(signal_cfg: AudioCueSignalConfig, path: str) -> None:
 
     if signal_cfg.file_path and not signal_cfg.file_path.lower().endswith(".mp3"):
         raise ValueError(f"{path}.file_path must be an MP3 file")
+
+
+def _validate_mock_wheel(profile: RunProfile) -> None:
+    cfg = profile.mock_wheel
+    if not (0.0 <= cfg.pedal_value <= 1.0):
+        raise ValueError("mock_wheel.pedal_value must be in [0.0, 1.0]")
+    for name in ("pedal_start_s", "pedal_duration_s", "autopilot_button_time_s"):
+        value = getattr(cfg, name)
+        if not math.isfinite(value) or value < 0.0:
+            raise ValueError(f"mock_wheel.{name} must be finite and non-negative")
+
+    if profile.wheel != WheelBackend.MOCK and cfg != MockWheelConfig():
+        warnings.warn(
+            f"mock_wheel is set, but wheel={profile.wheel.value}. "
+            "The scripted driver input only works with the MOCK wheel and is ignored.",
+            UserWarning,
+            stacklevel=3,
+        )
 
 
 def _format_cycles(cycles: int) -> str:

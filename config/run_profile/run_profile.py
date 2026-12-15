@@ -21,6 +21,7 @@ from config.run_profile.carmaker_adapter_config import CarMakerAdapterConfig
 from config.run_profile.fault_injection_config import FaultInjectionConfig
 from config.run_profile.hardware_setup_config import HardwareSetupConfig
 from config.run_profile.mock_sim_config import MockSimConfig
+from config.run_profile.mock_wheel_config import MockWheelConfig
 from config.run_profile.orchestration_configs import (
     BlendingConfig,
     ManualWriteConfig,
@@ -62,6 +63,9 @@ class RunProfile:
     # Simulator parameters
     carmaker_adapter: CarMakerAdapterConfig = field(default_factory=CarMakerAdapterConfig)
     mock_sim: MockSimConfig = field(default_factory=MockSimConfig)
+
+    # Scripted driver input of the mock wheel
+    mock_wheel: MockWheelConfig = field(default_factory=MockWheelConfig)
 
     # Controlled study faults
     fault_injection: FaultInjectionConfig = field(default_factory=FaultInjectionConfig)
