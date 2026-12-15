@@ -325,3 +325,16 @@ class TestSnapshot:
         # Pre-clamp request != post-clamp dispatched value.
         assert snap["last_constant_force"] == HardwareConfig.MAX_SAFE_TORQUE_COMMAND
         assert snap["last_constant_force"] != 99999
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_non_finite_constant_force_switches_force_off(value: float) -> None:
+    """A broken torque command must never reach the motor as full force."""
+    recorder = RecordingWrapper()
+    manager = FFBManager(recorder)
+    manager.apply(FFBCommand(constant_force=1000.0))
+    recorder.calls.clear()
+
+    manager.apply(FFBCommand(constant_force=value))
+
+    assert recorder.calls == [("set_constant_force", (0,))]
