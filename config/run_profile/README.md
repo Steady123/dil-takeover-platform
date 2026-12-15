@@ -51,10 +51,20 @@ installation are in Python files:
 | `config/carmaker_config.py` | CarMaker host and port, names of the exchanged quantities, filters |
 | `config/system_config.py` | Loop rate |
 
-**A profile from a run directory cannot be loaded again.** The `profile.json`
-in `runs/<run>/` is a snapshot of the values that were used. It has a different
-(flat) layout, and `--profile` rejects it with an `unknown field` error. Keep
-the original profile if you want to repeat a run.
+**Repeat a run.** Every run directory contains the profile of the run as
+`run_profile.json`, with all fields written out:
+
+```bash
+python main.py --profile runs/<run>/run_profile.json
+```
+
+- The labels from `--participant` and `--condition` are not part of the profile.
+  Pass them again.
+- The same behavior needs the same software version and the same constants in
+  `config/`. The run directory does not record the version, so note it yourself.
+- `profile.json` in the same directory holds the same values in a flat layout for
+  the analysis tools. `--profile` rejects it with an `unknown field` error. Runs
+  recorded before `run_profile.json` existed contain only this file.
 
 ## Loading rules
 
@@ -489,15 +499,16 @@ invalid sensor values.
 
 With the default, each run gets its own directory
 `runs/<YYYYmmdd_HHMMSS>__<wheel>_<simulator>/` with `telemetry.csv`,
-`events.csv`, `run_metadata.json`, `profile.json` and `app.log`. Data is kept in
-memory and written when the run ends: when the simulation stops, or when you end
-the program with Ctrl+C. If the program is killed, the data of the current run
-is lost. `telemetry.csv` and `events.csv` are set to read-only.
+`events.csv`, `run_metadata.json`, `profile.json`, `run_profile.json` and
+`app.log`. Data is kept in memory and written when the run ends: when the
+simulation stops, or when you end the program with Ctrl+C. If the program is
+killed, the data of the current run is lost. `telemetry.csv` and `events.csv` are
+set to read-only.
 
 Any other value is used as a fixed file path. Avoid this for experiments:
 
-- No `run_metadata.json` and no `profile.json` are written, so `--participant`
-  and `--condition` are not stored.
+- No `run_metadata.json`, `profile.json` or `run_profile.json` is written, so
+  `--participant` and `--condition` are not stored.
 - The file can be written only once. A second run in the same session, or a
   later session with the same path, is not saved.
 
