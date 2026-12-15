@@ -11,14 +11,7 @@ from config.run_profile.audio_cues_config import AudioCueSignalConfig
 from config.run_profile.backends import SteeringTargetMode
 from config.system_config import SystemConfig
 
-# Recommended minima for restricted SteeringTargetMode operation. These are
-# warning thresholds, not hard limits.
 _RESTRICTED_MODES = (SteeringTargetMode.NO_MOVEMENT, SteeringTargetMode.MINOR_MOVEMENT)
-_MIN_GRACE_CYCLES_RESTRICTED = 20
-_MIN_VALIDATION_CYCLES_RESTRICTED = 10
-_MIN_STARTUP_GRACE_CYCLES_RESTRICTED = 50
-_MIN_OVERRIDE_DWELL_RESTRICTED = 20
-_MIN_MANUAL_DWELL_RESTRICTED = 20
 
 
 def validate_profile(profile: RunProfile) -> None:
@@ -123,76 +116,33 @@ def _validate_watchdog_self_consistency(profile: RunProfile) -> None:
 
 
 def _validate_restricted_mode(profile: RunProfile) -> None:
+    """Warn when a restricted target mode runs with very short cycle counts."""
     target_mode = profile.orchestrator.target_mode
     if target_mode not in _RESTRICTED_MODES:
         return
 
-    mode_name = target_mode.value
-
-    min_grace_cycles = SystemConfig.scale_cycle_count(
-        _MIN_GRACE_CYCLES_RESTRICTED
+    # Recommended minima, not hard limits: (field, value, minimum at 100 Hz, risk below it).
+    checks = (
+        ("ReEngageConfig.grace_cycles", profile.re_engage.grace_cycles, 20,
+         "The PID may not have converged when the take-over channels become active."),
+        ("ReEngageConfig.validation_cycles", profile.re_engage.validation_cycles, 10, ""),
+        ("ThresholdDetectorConfig.startup_grace_cycles", profile.takeover.startup_grace_cycles, 50,
+         "Spurious HARD takeovers right after entering AUTOMATED_DRIVING are possible."),
+        ("StateDwellConfig.min_override_dwell_cycles", profile.dwell.min_override_dwell_cycles, 20,
+         "Mode flutter between DRIVER_OVERRIDE and MANUAL_DRIVING is possible when the driver "
+         "crosses the take-over thresholds repeatedly."),
+        ("StateDwellConfig.min_manual_dwell_cycles", profile.dwell.min_manual_dwell_cycles, 20,
+         "Rapid TOGGLE_AUTOPILOT presses can trigger immediate re-engage attempts."),
     )
-    if profile.re_engage.grace_cycles < min_grace_cycles:
-        warnings.warn(
-            f"SteeringTargetMode={mode_name}: ReEngageConfig.grace_cycles="
-            f"{profile.re_engage.grace_cycles} is below the recommended minimum of "
-            f"{_format_cycles(min_grace_cycles)}. The PID may not "
-            "have converged when the take-over channels become active.",
-            UserWarning,
-            stacklevel=3,
-        )
-
-    min_validation_cycles = SystemConfig.scale_cycle_count(
-        _MIN_VALIDATION_CYCLES_RESTRICTED
-    )
-    if profile.re_engage.validation_cycles < min_validation_cycles:
-        warnings.warn(
-            f"SteeringTargetMode={mode_name}: ReEngageConfig.validation_cycles="
-            f"{profile.re_engage.validation_cycles} is below the recommended minimum "
-            f"of {_format_cycles(min_validation_cycles)}.",
-            UserWarning,
-            stacklevel=3,
-        )
-
-    min_startup_grace_cycles = SystemConfig.scale_cycle_count(
-        _MIN_STARTUP_GRACE_CYCLES_RESTRICTED
-    )
-    if profile.takeover.startup_grace_cycles < min_startup_grace_cycles:
-        warnings.warn(
-            f"SteeringTargetMode={mode_name}: ThresholdDetectorConfig.startup_grace_cycles="
-            f"{profile.takeover.startup_grace_cycles} is below the recommended minimum "
-            f"of {_format_cycles(min_startup_grace_cycles)}. Spurious HARD "
-            "takeovers right after entering AUTOMATED_DRIVING are possible.",
-            UserWarning,
-            stacklevel=3,
-        )
-
-    min_override_dwell_cycles = SystemConfig.scale_cycle_count(
-        _MIN_OVERRIDE_DWELL_RESTRICTED
-    )
-    if profile.dwell.min_override_dwell_cycles < min_override_dwell_cycles:
-        warnings.warn(
-            f"SteeringTargetMode={mode_name}: StateDwellConfig.min_override_dwell_cycles="
-            f"{profile.dwell.min_override_dwell_cycles} is below the recommended minimum "
-            f"of {_format_cycles(min_override_dwell_cycles)}. Mode flutter between "
-            "DRIVER_OVERRIDE and MANUAL_DRIVING is possible when the driver crosses the "
-            "take-over thresholds repeatedly.",
-            UserWarning,
-            stacklevel=3,
-        )
-
-    min_manual_dwell_cycles = SystemConfig.scale_cycle_count(
-        _MIN_MANUAL_DWELL_RESTRICTED
-    )
-    if profile.dwell.min_manual_dwell_cycles < min_manual_dwell_cycles:
-        warnings.warn(
-            f"SteeringTargetMode={mode_name}: StateDwellConfig.min_manual_dwell_cycles="
-            f"{profile.dwell.min_manual_dwell_cycles} is below the recommended minimum "
-            f"of {_format_cycles(min_manual_dwell_cycles)}. Rapid TOGGLE_AUTOPILOT "
-            "presses can trigger immediate re-engage attempts.",
-            UserWarning,
-            stacklevel=3,
-        )
+    for field, value, reference_minimum, risk in checks:
+        minimum = SystemConfig.scale_cycle_count(reference_minimum)
+        if value < minimum:
+            warnings.warn(
+                f"SteeringTargetMode={target_mode.value}: {field}={value} is below the "
+                f"recommended minimum of {_format_cycles(minimum)}. {risk}".rstrip(),
+                UserWarning,
+                stacklevel=3,
+            )
 
 
 def _validate_steering_fault_injection(profile: RunProfile) -> None:
