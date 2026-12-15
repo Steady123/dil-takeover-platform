@@ -25,10 +25,6 @@ class TimeBasedInterpolator:
         """Return the configured blend duration."""
         return self._blend_time_s
 
-    @blend_time_s.setter
-    def blend_time_s(self, value: float) -> None:
-        self._blend_time_s = value
-
     @property
     def is_active(self) -> bool:
         """Return ``True`` while an interpolation is in progress."""

@@ -9,8 +9,8 @@ from core.context import ControlLoopContext
 from core.enums import ButtonAction, ReEngageRejection, SystemState
 from domain.algorithms.steering_control.pid_angle_controller import PidAngleController
 from domain.algorithms.steering_feel.scheduled_steering_feel_model import ScheduledSteeringFeelModel
-from domain.algorithms.takeover_detection.threshold_takeover_model import ThresholdTakeoverModel
 from domain.orchestration.steering_orchestrator import SteeringOrchestrator
+from tests.domain._takeover_shared import _make_detector
 
 # =================================================================
 # Helpers
@@ -22,15 +22,11 @@ _TEST_ACTION_MAP = {_BTN_TOGGLE: ButtonAction.TOGGLE_AUTOPILOT}
 
 def _make_router(mode: SteeringTargetMode, limit: float = 60.0) -> tuple[SteeringOrchestrator, ControlLoopContext]:
     """Returns (router, context) pre-warmed to AUTOMATED_DRIVING."""
-    detector = ThresholdTakeoverModel(
-        startup_grace_cycles=0,
+    detector = _make_detector(
         max_angle_error_abs_deg=9999.0,  # disable angle-based takeover for mode tests
         max_angle_error_deg=9999.0,
         max_vel_error_deg_s=9999.0,
-        hard_enter_cycles=1,
-        hard_exit_cycles=1,
-        soft_enter_cycles=1,
-        soft_exit_cycles=1,
+        torque_hard_threshold=0.0,
     )
     router = SteeringOrchestrator(
         takeover_strategy=detector,

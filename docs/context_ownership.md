@@ -27,8 +27,8 @@ The phases are the steps of one cycle in
 | `watchdog_debug` | `SafetyWatchdog` | watchdog |
 
 `reset_flags()` empties `strategy_debug` and `takeover_debug` at the start of every
-cycle. The PID and the steering-feel model **replace** the `strategy_debug`
-dictionary, so anything written to it before the strategy runs is lost.
+cycle. All writers add their keys with `update()`. A test that does not call
+`reset_flags()` still finds the keys of the strategy that ran before.
 
 ## Wheel and simulator exceptions
 
@@ -61,8 +61,8 @@ The mock simulator fills only the last two.
 
 ## Guidance for new fields
 
-- Group several related outputs in a small dataclass, as in
-  `domain/primitives/debug_snapshots.py`, instead of adding loose values.
+- A control strategy writes the same debug keys in every branch, with 0.0 for an
+  unused term. A missing key leaves the cell in `telemetry.csv` empty.
 - Debug values reach `telemetry.csv` automatically:
   - `strategy_debug["x"]` becomes the column `dbg_x`,
   - `takeover_debug["to_x"]` keeps its name, so include the prefix yourself,

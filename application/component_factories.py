@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict
-
 from config.run_profile import (
     AutoControlStrategy,
     RunProfile,
@@ -64,9 +62,7 @@ def build_takeover_model(profile: RunProfile) -> BaseTakeoverDetector:
     if profile.takeover_strategy == TakeoverStrategy.THRESHOLD:
         from domain.algorithms.takeover_detection.threshold_takeover_model import ThresholdTakeoverModel
 
-        # Field names match one-to-one; splatting avoids drift when new
-        # tuning fields are added.
-        return ThresholdTakeoverModel(**asdict(profile.takeover))
+        return ThresholdTakeoverModel(cfg=profile.takeover)
     raise ValueError(f"Unknown takeover strategy: {profile.takeover_strategy}")
 
 

@@ -5,7 +5,11 @@ Deterministisch: Context wird direkt gesetzt, kein Timing noetig.
 import pytest
 
 from config.run_profile import ManeuverType
-from config.run_profile.algorithm_configs import PIDConfig, ScheduledSteeringFeelConfig
+from config.run_profile.algorithm_configs import (
+    PIDConfig,
+    ScheduledSteeringFeelConfig,
+    ThresholdDetectorConfig,
+)
 from core.context import ControlLoopContext
 from core.enums import SystemState, TakeoverLevel
 from domain.algorithms.steering_control.pid_angle_controller import PidAngleController
@@ -20,7 +24,11 @@ from infrastructure.simulator.carmaker.mock import MockCarMakerParametric
 # =================================================================
 
 def _make_detector(**kwargs) -> ThresholdTakeoverModel:
-    """Erzeugt einen Detector mit Grace Period = 0 fuer sofortige Tests."""
+    """Build a detector that reacts in the first cycle (no grace period, no debounce).
+
+    All other parameters have the defaults of ``ThresholdDetectorConfig``;
+    *kwargs* override any of them.
+    """
     defaults = dict(
         startup_grace_cycles=0,
         hard_enter_cycles=1,
@@ -29,13 +37,13 @@ def _make_detector(**kwargs) -> ThresholdTakeoverModel:
         soft_exit_cycles=1,
     )
     defaults.update(kwargs)
-    return ThresholdTakeoverModel(**defaults)
+    return ThresholdTakeoverModel(cfg=ThresholdDetectorConfig(**defaults))
 
 
 def _trigger_hard_takeover(router: SteeringOrchestrator, context: ControlLoopContext) -> None:
     """Run 3 brake cycles to latch HARD takeover and enter DRIVER_OVERRIDE.
 
-    Uses the production default ``hard_enter_cycles=3``.
+    ``settled_router`` sets ``hard_enter_cycles=3``.
     """
     for _ in range(3):
         context.reset_flags()

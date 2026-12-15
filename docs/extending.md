@@ -63,8 +63,7 @@ New enum members and new fields inside an existing dataclass need no change in `
 
 | Dataclass or field | Path to the consumer |
 |---|---|
-| `PIDConfig`, `ScheduledSteeringFeelConfig`, `ReEngageConfig`, `StateDwellConfig`, `TakeoverVibrationConfig`, `WatchdogConfig`, `SteeringFaultInjectionConfig`, `AudioCuesConfig` | The component receives the whole object. Read the new field there |
-| `ThresholdDetectorConfig` | Unpacked with `asdict()`. `ThresholdTakeoverModel` needs a field with the same name, otherwise building fails with a `TypeError` |
+| `PIDConfig`, `ScheduledSteeringFeelConfig`, `ThresholdDetectorConfig`, `ReEngageConfig`, `StateDwellConfig`, `TakeoverVibrationConfig`, `WatchdogConfig`, `SteeringFaultInjectionConfig`, `AudioCuesConfig` | The component receives the whole object. Read the new field there |
 | `MockSimConfig`, `CarMakerAdapterConfig` | Field by field in `build_simulator()`. Add the argument there |
 | `BlendingConfig`, `ManualWriteConfig`, `OrchestratorConfig` | Field by field in `SteeringOrchestrator.__init__()`. Add the argument there |
 | `cluster_host`, `cluster_port` | Field by field in `_build_display()` |

@@ -4,7 +4,11 @@ from __future__ import annotations
 import pytest
 
 from config.run_profile import ReEngageConfig, StateDwellConfig
-from config.run_profile.algorithm_configs import PIDConfig, ScheduledSteeringFeelConfig
+from config.run_profile.algorithm_configs import (
+    PIDConfig,
+    ScheduledSteeringFeelConfig,
+    ThresholdDetectorConfig,
+)
 from config.run_profile.backends import SteeringTargetMode
 from config.run_profile.orchestration_configs import OrchestratorConfig
 from core.context import ControlLoopContext
@@ -77,11 +81,11 @@ def _step_sim_idle(sm: StateMachine, ctx: ControlLoopContext) -> None:
 def _build_router(min_override_dwell: int = 0, min_manual_dwell: int = 0) -> SteeringOrchestrator:
     """Erzeuge einen Router mit konfigurierbaren Dwell Gates."""
     return SteeringOrchestrator(
-        takeover_strategy=ThresholdTakeoverModel(
+        takeover_strategy=ThresholdTakeoverModel(cfg=ThresholdDetectorConfig(
             startup_grace_cycles=0,
             max_angle_error_abs_deg=90.0,
             **_SINGLE_CYCLE_DEBOUNCE,
-        ),
+        )),
         auto_control_strategy=PidAngleController(cfg=PIDConfig()),
         steering_feel_strategy=ScheduledSteeringFeelModel(cfg=ScheduledSteeringFeelConfig()),
         re_engage=ReEngageConfig(

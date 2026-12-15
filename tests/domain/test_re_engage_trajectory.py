@@ -3,7 +3,11 @@ from __future__ import annotations
 
 import pytest
 
-from config.run_profile.algorithm_configs import PIDConfig, ScheduledSteeringFeelConfig
+from config.run_profile.algorithm_configs import (
+    PIDConfig,
+    ScheduledSteeringFeelConfig,
+    ThresholdDetectorConfig,
+)
 from config.run_profile.backends import SteeringTargetMode
 from config.run_profile.orchestration_configs import (
     BlendingConfig,
@@ -29,14 +33,14 @@ _TEST_ACTION_MAP = {_BTN_TOGGLE: ButtonAction.TOGGLE_AUTOPILOT}
 
 def _build_orchestrator(ramp_time_s: float = 1.0) -> SteeringOrchestrator:
     """Build an orchestrator with the trajectory enabled for fast tests."""
-    detector = ThresholdTakeoverModel(
+    detector = ThresholdTakeoverModel(cfg=ThresholdDetectorConfig(
         startup_grace_cycles=0,
         max_angle_error_abs_deg=200.0,
         hard_enter_cycles=1,
         hard_exit_cycles=1,
         soft_enter_cycles=1,
         soft_exit_cycles=1,
-    )
+    ))
     return SteeringOrchestrator(
         takeover_strategy=detector,
         auto_control_strategy=PidAngleController(cfg=PIDConfig()),
@@ -193,14 +197,14 @@ class TestReEngageSetpointTrajectory:
         """Trajectory keeps running after RE_ENGAGING -> AUTOMATED_DRIVING."""
         # 2 validation cycles (20 ms) but 0.5 s ramp (50 cycles).
         # The promotion to AUTOMATED_DRIVING happens long before alpha=1.
-        detector = ThresholdTakeoverModel(
+        detector = ThresholdTakeoverModel(cfg=ThresholdDetectorConfig(
             startup_grace_cycles=0,
             max_angle_error_abs_deg=200.0,
             hard_enter_cycles=1,
             hard_exit_cycles=1,
             soft_enter_cycles=1,
             soft_exit_cycles=1,
-        )
+        ))
         router = SteeringOrchestrator(
             takeover_strategy=detector,
             auto_control_strategy=PidAngleController(cfg=PIDConfig()),

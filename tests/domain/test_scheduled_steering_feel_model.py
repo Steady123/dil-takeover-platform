@@ -67,3 +67,22 @@ def test_standstill_debug_keeps_pre_and_post_clamp_values() -> None:
 
     assert context.strategy_debug["total_before_clamp"] < -100.0
     assert context.strategy_debug["total_after_clamp"] == pytest.approx(-100.0, abs=0.01)
+
+
+def test_standstill_publishes_the_same_debug_columns_as_driving() -> None:
+    """A missing key would leave telemetry cells empty; unused terms are 0.0."""
+    model = ScheduledSteeringFeelModel(ScheduledSteeringFeelConfig())
+    driving, standstill = ControlLoopContext(), ControlLoopContext()
+    driving.sim.vehicle_speed = 50.0
+    standstill.sim.vehicle_speed = 0.0
+
+    model.calculate(driving)
+    model.calculate(standstill)
+
+    assert list(standstill.strategy_debug) == list(driving.strategy_debug) == [
+        "speed_factor", "kp", "kd", "angle_soft", "centering_torque", "damping_torque",
+        "velocity_damping", "friction_torque", "lateral_torque", "total_before_clamp",
+        "total_after_clamp", "total_after_slew", "fallback_active",
+    ]
+    unused = ("speed_factor", "kp", "kd", "angle_soft", "velocity_damping", "lateral_torque")
+    assert [standstill.strategy_debug[key] for key in unused] == [0.0] * 6

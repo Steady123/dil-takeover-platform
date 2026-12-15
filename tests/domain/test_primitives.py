@@ -1,9 +1,8 @@
-"""Tests for domain.primitives – TimeBasedInterpolator, DebounceChannel, debug dataclasses."""
+"""Tests for domain.primitives – TimeBasedInterpolator, DebounceChannel."""
 
 import pytest
 
 from domain.primitives.debounce_channel import DebounceChannel
-from domain.primitives.debug_snapshots import PidDebug, SteeringFeelDebug, TakeoverDebug
 from domain.primitives.time_based_interpolator import TimeBasedInterpolator
 
 # =====================================================================
@@ -109,42 +108,3 @@ class TestDebounceChannel:
         assert ch.latched is True
         ch.force_unlatch()
         assert ch.latched is False
-
-
-# =====================================================================
-# Debug dataclasses
-# =====================================================================
-
-class TestPidDebug:
-
-    def test_to_dict_roundtrip(self):
-        d = PidDebug(error_angle=1.5, p_term=0.3, is_saturated=True)
-        result = d.to_dict()
-        assert result["error_angle"] == 1.5
-        assert result["p_term"] == 0.3
-        assert result["is_saturated"] is True
-
-    def test_default_values(self):
-        d = PidDebug()
-        result = d.to_dict()
-        assert result["error_angle"] == 0.0
-        assert result["is_saturated"] is False
-
-
-class TestSteeringFeelDebug:
-
-    def test_to_dict_keys(self):
-        d = SteeringFeelDebug(centering_torque=-2.0, total_after_slew=1.5)
-        result = d.to_dict()
-        assert "centering_torque" in result
-        assert "total_after_slew" in result
-        assert result["centering_torque"] == -2.0
-
-
-class TestTakeoverDebug:
-
-    def test_to_dict(self):
-        d = TakeoverDebug(to_hard_latched=1, to_torque_est=0.5)
-        result = d.to_dict()
-        assert result["to_hard_latched"] == 1
-        assert result["to_torque_est"] == 0.5

@@ -602,3 +602,16 @@ class TestSteeringTargetModeEffectiveValues:
         cmd = pid.calculate(ctx)
         # D = 100 * (0 - 50) = -5000
         assert cmd.ffb.constant_force == pytest.approx(int(100.0 * -50.0))
+
+
+def test_pid_publishes_its_telemetry_columns():
+    """The keys become ``dbg_<key>`` columns in ``telemetry.csv``."""
+    ctx = ControlLoopContext()
+    PidAngleController(cfg=PIDConfig()).calculate(ctx)
+
+    assert list(ctx.strategy_debug) == [
+        "error_angle", "effective_target_angle", "effective_target_velocity", "p_term", "i_term",
+        "d_term_raw", "d_term", "d_fade", "ff_vel_term", "ff_friction_term", "raw_output",
+        "clamped_output", "integral_error", "is_saturated", "rate_limited", "zero_cross_fired",
+        "cond_int_active",
+    ]
