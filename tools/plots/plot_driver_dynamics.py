@@ -190,7 +190,7 @@ def _panel_manual_hysteresis(ax, data: dict) -> None:
     ax.axhline(0, color='gray', lw=0.6, ls='--')
     ax.axvline(0, color='gray', lw=0.6, ls='--')
     ax.set_xlabel("real wheel angle (deg)")
-    ax.set_ylabel("wheel torque estimate (Nm)")
+    ax.set_ylabel("wheel torque estimate (threshold units)")
     ax.grid(True, alpha=0.3)
 
 
@@ -291,7 +291,7 @@ def _panel_manual_hysteresis_density(ax, data: dict) -> None:
     ax.axhline(0, color='white', lw=0.6, ls='--', alpha=0.6)
     ax.axvline(0, color='white', lw=0.6, ls='--', alpha=0.6)
     ax.set_xlabel("real wheel angle (deg)")
-    ax.set_ylabel("wheel torque estimate (Nm)")
+    ax.set_ylabel("wheel torque estimate (threshold units)")
 
 
 # =================================================================

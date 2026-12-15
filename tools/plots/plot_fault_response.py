@@ -455,7 +455,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     out = plot_fault_response(run_dir, args.out)
-    print(f"plot_fault_response: saved → {out}")
+    print(f"plot_fault_response: saved {out}")
     return 0
 
 

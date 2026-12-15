@@ -292,7 +292,7 @@ def main(argv: list[str] | None = None) -> int:
 
     fig_path = out_dir / "fault_comparison.png"
     plot_comparison(results, fig_path, group_by=args.group_by)
-    print(f"compare_fault_runs: saved figure → {fig_path}")
+    print(f"compare_fault_runs: saved figure {fig_path}")
     return 0
 
 
