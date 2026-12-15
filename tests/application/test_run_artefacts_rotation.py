@@ -221,12 +221,15 @@ def _read_rows(path: Path) -> list[dict]:
         return list(csv.DictReader(fh))
 
 
-@pytest.mark.parametrize("failing_column", ["state", "kind"], ids=["telemetry", "events"])
+@pytest.mark.parametrize(
+    ("failing_column", "failing_file"), [("state", "telemetry.csv"), ("kind", "events.csv")],
+)
 def test_full_disk_keeps_the_run_and_the_next_rotation_saves_it(
     _isolate_runs_root: Path,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
     failing_column: str,
+    failing_file: str,
 ) -> None:
     """A failed write must neither drop buffered rows nor block the next attempt."""
     writer = RunArtefactWriter(_carmaker_profile())
@@ -244,8 +247,8 @@ def test_full_disk_keeps_the_run_and_the_next_rotation_saves_it(
     run_dir = writer.run_dir
     assert run_dir is not None
     assert (dl.frame_count, len(dl.data_buffer), len(el.events)) == (3, 3, 2)
-    assert not list(run_dir.glob("*.tmp"))
-    assert str(run_dir) in caplog.text
+    assert not (run_dir / failing_file).exists()
+    assert str(run_dir / f"{failing_file}.tmp") in caplog.text
     assert "3 frames and 2 events" in caplog.text
 
     # Recording continues in the same buffers until the next attempt.
@@ -259,6 +262,7 @@ def test_full_disk_keeps_the_run_and_the_next_rotation_saves_it(
     assert [row["details"] for row in events] == ["a", "b", "c"]
     assert _is_read_only(run_dir / "telemetry.csv")
     assert _is_read_only(run_dir / "events.csv")
+    assert not list(run_dir.glob("*.tmp"))
     assert list(_isolate_runs_root.iterdir()) == [run_dir]
     assert (dl.frame_count, el.events) == (0, [])
 
@@ -289,7 +293,6 @@ def test_failed_retry_keeps_the_complete_file_of_the_first_attempt(
         assert writer.rotate(dl, el) is None
     assert telemetry_path.read_bytes() == first_attempt
     assert not _is_read_only(telemetry_path)
-    assert not list(telemetry_path.parent.glob("*.tmp"))
 
     _log_one_frame(dl)
     assert writer.rotate(dl, el) == telemetry_path.parent
@@ -303,10 +306,12 @@ def test_full_disk_at_shutdown_does_not_stop_the_teardown(monkeypatch: pytest.Mo
     """The simulator is shut down after the artefacts, so a write error must not escape."""
     from application.app_builder import build
     from application.control_loop import ControlLoop
+    from tools._run_paths import TelemetryNotFoundError, resolve_telemetry_csv
 
     components = build(RunProfile())
     loop = ControlLoop(components)
-    _log_one_frame(components.logger)
+    for _ in range(3):
+        _log_one_frame(components.logger)
     simulator_shutdowns: list[bool] = []
     monkeypatch.setattr(components.simulator, "shutdown", lambda: simulator_shutdowns.append(True))
     _fill_disk_for(monkeypatch, "state")
@@ -316,8 +321,14 @@ def test_full_disk_at_shutdown_does_not_stop_the_teardown(monkeypatch: pytest.Mo
 
     assert simulator_shutdowns == [True]
     # The events are small and may still fit, so they are written all the same.
-    assert (loop._artefacts.run_dir / "events.csv").is_file()
-    assert components.logger.frame_count == 1
+    run_dir = loop._artefacts.run_dir
+    assert (run_dir / "events.csv").is_file()
+    # The row that fitted stays in a file that no tool takes for a recording.
+    assert len(_read_rows(run_dir / "telemetry.csv.tmp")) == 1
+    assert not (run_dir / "telemetry.csv").exists()
+    with pytest.raises(TelemetryNotFoundError):
+        resolve_telemetry_csv(None)
+    assert components.logger.frame_count == 3
 
 
 # =================================================================

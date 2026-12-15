@@ -3,18 +3,22 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import logging
 import os
 from collections.abc import Iterator
 from pathlib import Path
 from typing import TextIO
+
+logger = logging.getLogger(__name__)
 
 
 @contextlib.contextmanager
 def open_for_replace(filepath: str | Path) -> Iterator[TextIO]:
     """Open a temporary file that replaces ``filepath`` once it is written and closed.
 
-    If anything fails before that, the temporary file is removed and an existing
-    ``filepath`` keeps its content.
+    If anything fails before that, an existing ``filepath`` keeps its content. The
+    temporary file ``<filepath>.tmp`` stays, because on a permanently full disk it is
+    all that is left of the recording. The next attempt overwrites it.
 
     Raises:
         OSError: If the file cannot be written, or if ``filepath`` is read-only.
@@ -29,7 +33,7 @@ def open_for_replace(filepath: str | Path) -> Iterator[TextIO]:
         with temporary.open("w", newline="", encoding="utf-8") as fh:
             yield fh
         os.replace(temporary, target)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            temporary.unlink()
+    except OSError:
+        if temporary.exists():
+            logger.error("Saving %s failed. The rows that could be written are in %s", target.name, temporary)
         raise

@@ -497,10 +497,13 @@ is lost. `telemetry.csv` and `events.csv` are set to read-only.
 If the files cannot be written, for example because the disk is full, the
 console shows an error. The data stays in memory, and the program tries again
 when the simulation stops the next time and when you end the program. Free some
-disk space before you end the program: the data is lost if the last attempt
-fails. A failed attempt leaves no partial file and does not change a file that an
-earlier attempt has completed. The files are set to read-only once both are
-saved; if they are not read-only, the run may not have been saved completely.
+disk space before you end the program: if the last attempt fails, only the rows
+that could be written are left. They are in `telemetry.csv.tmp` or
+`events.csv.tmp`, and the last line can be cut off. The tools ignore these
+files. A later successful attempt replaces them, and a failed attempt does not
+change a file that an earlier attempt has completed. The files are set to
+read-only once both are saved; if they are not read-only, the run may not have
+been saved completely.
 
 Recording continues after a failed attempt, so one run directory can then contain
 several drives, separated by a gap in the `time` column. Split such a run before
