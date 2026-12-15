@@ -157,15 +157,15 @@ nothing. The terms are explained in [`algorithms.md`](../../docs/algorithms.md).
 
 1. Effective target angle over vehicle speed.
 2. Yaw rate over lateral acceleration.
-3. Wheel torque estimate over wheel angle in the manual states.
+3. Commanded wheel force over wheel angle in the manual states.
 4. Wheel speed over wheel angle.
 5. Heatmap of both pedals, with the share of cycles in which both are above 10 %.
 6. Density plot of panel 3.
 
-Do not use panels 3 and 6 to judge the driver: the torque estimate is not updated
-in the manual states and keeps its last value, and its unit is not Nm. See
-`real_wheel_torque_estimate` in
-[`telemetry_columns.md`](../../docs/telemetry_columns.md).
+Panels 3 and 6 show the force that the platform commands, not the torque of the
+driver. Directly after a takeover they include the force that fades out from the
+automated state. The unit is raw force-feedback units, not Nm. See
+`ffb_constant_force` in [`telemetry_columns.md`](../../docs/telemetry_columns.md).
 
 ## Scenario, automated
 

@@ -25,6 +25,7 @@ from tools.plots._common import (  # noqa: E402
 )
 from tools.plots._loader import (  # noqa: E402
     COL,
+    LEGACY_FFB_CONSTANT_FORCE,
     ColumnSpec,
     TelemetrySchema,
     load_telemetry,
@@ -165,12 +166,12 @@ def _panel_phase_lateral(ax, data: dict) -> None:
 
 def _panel_manual_hysteresis(ax, data: dict) -> None:
     angle = data["real_angles"]
-    torque = data["wheel_torque_est"]
+    force = data["wheel_force"]
     states = data["states"]
     manual_states = {"MANUAL_DRIVING", "DRIVER_OVERRIDE"}
 
     pairs = [
-        (a, t, s) for a, t, s in zip(angle, torque, states)
+        (a, f, s) for a, f, s in zip(angle, force, states)
         if s in manual_states
     ]
     if not pairs:
@@ -190,7 +191,7 @@ def _panel_manual_hysteresis(ax, data: dict) -> None:
     ax.axhline(0, color='gray', lw=0.6, ls='--')
     ax.axvline(0, color='gray', lw=0.6, ls='--')
     ax.set_xlabel("real wheel angle (deg)")
-    ax.set_ylabel("wheel torque estimate (threshold units)")
+    ax.set_ylabel("commanded wheel force (raw force-feedback units)")
     ax.grid(True, alpha=0.3)
 
 
@@ -248,16 +249,16 @@ def _panel_pedal_overlap(ax, data: dict) -> None:
 
 
 def _panel_manual_hysteresis_density(ax, data: dict) -> None:
-    """Render a 2-D histogram of wheel angle versus torque in manual states."""
-    ax.set_title("Manual hysteresis density (angle vs. wheel torque)",
+    """Render a 2-D histogram of wheel angle versus commanded wheel force in manual states."""
+    ax.set_title("Manual hysteresis density (angle vs. commanded wheel force)",
                  fontweight='bold')
     angle = data["real_angles"]
-    torque = data["wheel_torque_est"]
+    force = data["wheel_force"]
     states = data["states"]
     manual_states = {"MANUAL_DRIVING", "DRIVER_OVERRIDE"}
 
     pairs = [
-        (a, t) for a, t, s in zip(angle, torque, states)
+        (a, f) for a, f, s in zip(angle, force, states)
         if s in manual_states
     ]
     if not pairs:
@@ -267,7 +268,7 @@ def _panel_manual_hysteresis_density(ax, data: dict) -> None:
     xs = [p[0] for p in pairs]
     ys = [p[1] for p in pairs]
     if not any(v != 0.0 for v in ys):
-        _empty_axes(ax, "wheel torque estimate not logged")
+        _empty_axes(ax, "commanded wheel force is zero or not logged")
         return
 
     # Use 40 bins per axis - enough resolution to see the hysteresis
@@ -291,7 +292,7 @@ def _panel_manual_hysteresis_density(ax, data: dict) -> None:
     ax.axhline(0, color='white', lw=0.6, ls='--', alpha=0.6)
     ax.axvline(0, color='white', lw=0.6, ls='--', alpha=0.6)
     ax.set_xlabel("real wheel angle (deg)")
-    ax.set_ylabel("wheel torque estimate (threshold units)")
+    ax.set_ylabel("commanded wheel force (raw force-feedback units)")
 
 
 # =================================================================
@@ -323,7 +324,7 @@ _SCHEMA = TelemetrySchema(
         ),
         ColumnSpec("real_angles", (COL.REAL_WHEEL_ANGLE,)),
         ColumnSpec("real_velocities", (COL.REAL_WHEEL_VELOCITY,)),
-        ColumnSpec("wheel_torque_est", (COL.REAL_WHEEL_TORQUE_ESTIMATE,)),
+        ColumnSpec("wheel_force", (COL.FFB_CONSTANT_FORCE, LEGACY_FFB_CONSTANT_FORCE)),
         ColumnSpec("wheel_jerk", (COL.REAL_WHEEL_JERK,)),
         ColumnSpec("pedal_brake", (COL.PEDAL_BRAKE,)),
         ColumnSpec("pedal_accel", (COL.PEDAL_ACCELERATOR,)),

@@ -118,7 +118,7 @@ CarMaker delivers rad, rad/s and m/s; the adapter converts to the units below.
 | `real_wheel_velocity` | float | deg/s | Angular speed of the wheel. |
 | `real_wheel_acceleration` | float | deg/s^2 | Angular acceleration of the wheel. |
 | `real_wheel_jerk` | float | deg/s^3 | Angular jerk of the wheel. Constant 0 with the mock wheel. |
-| `real_wheel_torque_estimate` | float | not Nm | Strength of the conflict between wheel and target, in the units of the takeover threshold `torque_hard_threshold`. Positive = wheel angle above the target. Only updated by the takeover detector in `AUTOMATED_DRIVING` (after the start-up grace period) and `RE_ENGAGING`. **In all other cycles it keeps its last value.** |
+| `real_wheel_torque_estimate` | float | not Nm | Strength of the conflict between wheel and target, in the units of the takeover threshold `torque_hard_threshold`. Positive = wheel angle above the target. Only computed while the takeover detector is active: in `AUTOMATED_DRIVING` (after the start-up grace period) and `RE_ENGAGING`. Otherwise 0.0. The detector runs before the state change, so the first row of a new state still follows the rule of the previous state. **In recordings with `telemetry_schema_version` 4 or older (see `run_metadata.json`), the column keeps its last value instead of 0.0.** |
 | `pedal_accelerator` | float | 0-1 | Accelerator pedal. |
 | `pedal_brake` | float | 0-1 | Brake pedal. |
 | `pedal_clutch` | float | 0-1 | Clutch pedal. |

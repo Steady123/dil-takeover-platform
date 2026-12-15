@@ -146,6 +146,7 @@ def _row(t: float, state: str = "AUTOMATED_DRIVING", **overrides: object) -> dic
         "dbg_speed_factor", "dbg_kp", "dbg_kd", "dbg_angle_soft",
         "sim_vehicle_ay",
         # FFB / wheel-dynamics defaults so the new plotters render full panels.
+        "ffb_constant_force",
         "ffb_spring_coeff", "ffb_damper_coeff", "ffb_friction_coeff",
         "real_wheel_torque_estimate", "real_wheel_jerk",
         "sim_vehicle_speed", "sim_yaw_rate",

@@ -7,6 +7,8 @@ import math
 import pytest
 
 from core.context import ControlLoopContext
+from core.enums import SystemState
+from domain.algorithms.takeover_detection.threshold_takeover_model import ThresholdTakeoverModel
 from domain.algorithms.takeover_detection.torque_estimator import TorqueEstimator
 
 # =================================================================
@@ -332,3 +334,61 @@ class TestTorqueEstimatorInDetector:
 
         det.evaluate(ctx)
         assert ctx.flags.takeover_detected is False
+
+
+# =================================================================
+# Estimate while the takeover detector is inactive
+# =================================================================
+
+class TestEstimateOutsideAutomatedDriving:
+    """The context holds 0.0 in every cycle in which the estimator does not run."""
+
+    @staticmethod
+    def _active_context(detector: ThresholdTakeoverModel) -> ControlLoopContext:
+        """Return a context with a non-zero estimate from one RE_ENGAGING cycle."""
+        ctx = _make_ctx(angle=8.0)
+        ctx.flags.system_state = SystemState.RE_ENGAGING
+        detector.evaluate(ctx)
+        assert ctx.wheel.torque_estimate != 0.0
+        return ctx
+
+    @pytest.mark.parametrize("state", [
+        SystemState.IDLE,
+        SystemState.MANUAL_DRIVING,
+        SystemState.DRIVER_OVERRIDE,
+        SystemState.FAULT,
+    ])
+    def test_zero_outside_automated_states(self, state):
+        detector = ThresholdTakeoverModel()
+        ctx = self._active_context(detector)
+
+        ctx.flags.system_state = state
+        detector.evaluate(ctx)
+
+        assert ctx.wheel.torque_estimate == 0.0
+
+    def test_zero_during_grace_period(self):
+        detector = ThresholdTakeoverModel(startup_grace_cycles=2)
+        ctx = self._active_context(detector)
+
+        ctx.flags.system_state = SystemState.AUTOMATED_DRIVING
+        for _ in range(2):
+            detector.evaluate(ctx)
+            assert ctx.wheel.torque_estimate == 0.0
+
+        detector.evaluate(ctx)
+        assert ctx.wheel.torque_estimate != 0.0
+
+    @pytest.mark.parametrize("state", [SystemState.AUTOMATED_DRIVING, SystemState.RE_ENGAGING])
+    def test_active_cycles_match_the_estimator(self, state):
+        """Clearing the context value must not disturb the low-pass filter."""
+        detector = ThresholdTakeoverModel(startup_grace_cycles=0)
+        reference = _make_estimator(
+            accel_noise_floor_deg_s2=detector.estimator_accel_noise_floor_deg_s2,
+        )
+        ctx = _make_ctx(angle=8.0)
+        ctx.flags.system_state = state
+
+        for _ in range(5):
+            detector.evaluate(ctx)
+            assert ctx.wheel.torque_estimate == reference.estimate(_make_ctx(angle=8.0)) != 0.0
