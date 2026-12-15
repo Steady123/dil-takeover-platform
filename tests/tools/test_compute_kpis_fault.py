@@ -488,3 +488,85 @@ def test_injected_takeover_is_found_but_is_no_driver_reaction(tmp_path: Path) ->
     assert fr["takeover_reason"] == "FAULT_INJECTION_DRIVER_OVERRIDE"
     assert fr["recovery_time_s"] == pytest.approx(0.2)
     assert fr["reaction_time_onset_to_takeover_s"] is None
+
+
+# =====================================================================
+# Tests: window of the heading error peak
+# =====================================================================
+
+_FAULT_START_AT_1_S = {
+    "time": 1.0, "frame": 1, "kind": "fault_injection_start",
+    "details": "mode=ANGLE_OFFSET;trigger_distance_m=500.0;target_delta_deg=15.0",
+}
+
+
+def _heading_fault_response(
+    run_dir: Path,
+    heading_by_time_s: dict[float, float | str],
+    events: list[dict[str, object]],
+    *,
+    takeover_from_s: float = math.inf,
+    recovered_from_s: float = math.inf,
+) -> dict[str, object]:
+    """Return ``fault_response`` of a run with the given heading errors in rad."""
+    rows = [
+        {"time": t, "state": "AUTOMATED_DRIVING", "sim_heading_error_rad": heading,
+         "sim_effective_target_angle": 0.0 if t >= recovered_from_s else 10.0, "real_wheel_angle": 0.0,
+         "takeover_flag": int(t >= takeover_from_s),
+         "sim_lateral_deviation_m": 1.0, "sim_vehicle_speed": 72.0}
+        for t, heading in heading_by_time_s.items()
+    ]
+    run_dir.mkdir()
+    fields = [*_EXTENDED_FIELDS, "sim_vehicle_speed", "sim_heading_error_rad"]
+    _write_csv(run_dir / "telemetry.csv", fields, rows)
+    _write_csv(run_dir / "events.csv", _EVENT_FIELDS, events)
+    return compute_kpis.compute(run_dir)["fault_response"]
+
+
+def test_heading_error_peak_ends_with_the_fault(tmp_path: Path) -> None:
+    """The larger heading error of the manoeuvre after the fault is not the peak."""
+    events = [
+        _FAULT_START_AT_1_S,
+        {"time": 3.0, "frame": 3, "kind": "fault_injection_end", "details": ""},
+    ]
+    heading = {0.0: 0.3, 1.0: 0.01, 2.0: -0.05, 3.0: 0.02, 4.0: 0.4, 5.0: -0.5}
+
+    fr = _heading_fault_response(tmp_path / "run", heading, events)
+
+    assert fr["peak_heading_error_rad"] == pytest.approx(0.05)
+    assert fr["min_tlc_s"] == pytest.approx(1.0 / (20.0 * math.sin(0.05)), abs=1e-3)
+
+
+def test_heading_error_peak_without_fault_end_lasts_to_the_end_of_the_file(tmp_path: Path) -> None:
+    """Without an end event and without a recovery, all rows after the fault start count."""
+    heading = {0.0: 0.3, 1.0: 0.01, 2.0: -0.05, 4.0: 0.2}
+
+    fr = _heading_fault_response(tmp_path / "run", heading, [_FAULT_START_AT_1_S])
+
+    assert fr["peak_heading_error_rad"] == pytest.approx(0.2)
+
+
+def test_heading_error_peak_without_fault_end_stops_at_the_recovery(tmp_path: Path) -> None:
+    """Without an end event the recovery ends the window, as for the other peaks."""
+    events = [_FAULT_START_AT_1_S, {"time": 2.0, "frame": 2, "kind": "takeover_start", "details": "ABS_ANGLE"}]
+    heading = {1.0: 0.01, 2.0: -0.05, 3.0: 0.02, 4.0: 0.4}
+
+    fr = _heading_fault_response(
+        tmp_path / "run", heading, events, takeover_from_s=2.0, recovered_from_s=3.0,
+    )
+
+    assert fr["recovery_time_s"] == pytest.approx(1.0)
+    assert fr["peak_heading_error_rad"] == pytest.approx(0.05)
+
+
+def test_heading_error_peak_is_zero_without_a_value_in_the_window(tmp_path: Path) -> None:
+    """A window without heading values gives 0.0 like the other peaks, not a later value."""
+    events = [
+        _FAULT_START_AT_1_S,
+        {"time": 3.0, "frame": 3, "kind": "fault_injection_end", "details": ""},
+    ]
+
+    fr = _heading_fault_response(tmp_path / "run", {1.0: "", 2.0: "", 4.0: 0.4}, events)
+
+    assert fr["peak_heading_error_rad"] == 0.0
+    assert fr["min_tlc_s"] is None

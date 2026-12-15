@@ -336,12 +336,11 @@ def _fault_response_kpis(
     min_tlc_s: float = float("inf")
 
     # The fault window extends from fault_start until fault_end (or end of data).
-    # For peaks we scan from fault start until recovery (or end of data).
+    # Peaks are accumulated until fault_end or recovery, whichever comes first.
     in_fault_window = False
     takeover_found_in_telemetry = False
 
     for row in rows:
-        lat_dev: float | None = None
         t = _to_float(row.get("time"))
         if t is None or fault_start_time is None:
             continue
@@ -406,18 +405,18 @@ def _fault_response_kpis(
                 prev_vehicle_ax = veh_ax
                 prev_time = t
 
-        # Phase 3: heading error peak and TLC
-        heading_err = _to_float(row.get("sim_heading_error_rad"))
-        if heading_err is not None:
-            peak_heading_error_rad = max(peak_heading_error_rad, abs(heading_err))
-            # TLC = |lateral_deviation| / (speed × |sin(heading_error)|)
-            if lat_dev is not None:
-                speed_kmh = _to_float(row.get("sim_vehicle_speed"))
-                speed_m_s = speed_kmh / _KMH_PER_M_S if speed_kmh is not None else 0.0
-                sin_he = abs(math.sin(heading_err))
-                if speed_m_s > _MIN_TLC_SPEED_M_S and sin_he > 1e-6:
-                    tlc = abs(lat_dev) / (speed_m_s * sin_he)
-                    min_tlc_s = min(min_tlc_s, min(tlc, _MAX_TLC_S))
+            # Phase 3: heading error peak and TLC
+            heading_err = _to_float(row.get("sim_heading_error_rad"))
+            if heading_err is not None:
+                peak_heading_error_rad = max(peak_heading_error_rad, abs(heading_err))
+                # TLC = |lateral_deviation| / (speed × |sin(heading_error)|)
+                if lat_dev is not None:
+                    speed_kmh = _to_float(row.get("sim_vehicle_speed"))
+                    speed_m_s = speed_kmh / _KMH_PER_M_S if speed_kmh is not None else 0.0
+                    sin_he = abs(math.sin(heading_err))
+                    if speed_m_s > _MIN_TLC_SPEED_M_S and sin_he > 1e-6:
+                        tlc = abs(lat_dev) / (speed_m_s * sin_he)
+                        min_tlc_s = min(min_tlc_s, min(tlc, _MAX_TLC_S))
 
         # First driver input detection (Option A)
         if first_input_time is None:
